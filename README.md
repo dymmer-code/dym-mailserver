@@ -190,6 +190,24 @@ communications:
 An answer that is not ok, a maintenance, a Dymmer that does not answer or templates that the check refuses leave the
 ones in use as they are. An answer equal to the file in use does not touch it.
 
+## Corrections to the spam filter
+
+Only with a `learning` section. The messages that users move to or out of the spam folder are put, one file each,
+in a directory (`spam.<10 letters>` or `ham.<10 letters>`), and the plugin gives them to the filter in order:
+
+```yaml
+learning:
+  queue: /var/spool/rspamd-learn
+  owner: 68                                            # the only user whose files there are believed
+  command: [rspamc, -t, "10", -j, "learn_{kind}"]       # the message is its standard input; {kind} is spam or ham
+```
+
+- The oldest goes first, and a correction that the filter cannot learn stops the run, so none overtakes another.
+- What is older than 48 hours or bigger than 20 MiB is discarded. A message that was already learned, or that is too
+  short for the filter to learn from, counts as done.
+- Links, files of another user and files with more than one name are never read.
+- It runs every minute, and again a minute after a failure.
+
 ## Running as a service
 
 `dym mailserver run` stays running and does every function on its own calendar, so nothing else has to schedule it:

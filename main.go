@@ -34,6 +34,8 @@ const usage = `usage: dym mailserver <command>
                      tell Dymmer what happened to the messages of its newsletters
   communications [--dry-run]
                      install the templates of the notices that Postfix sends, once they are checked
+  learning [--dry-run]
+                     give the spam filter the corrections of the users (the messages they moved to or out of spam)
   run [--syslog]     stay running and do each of the above on its own calendar (see schedule in the configuration)
   status             how the last runs went
   version
@@ -67,7 +69,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 	case "help", "--help", "-h":
 		fmt.Fprint(out, usage)
 		return 0
-	case "sync", "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications":
+	case "sync", "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning":
 		flags.BoolVar(&dry, "dry-run", false, "only say what would change")
 	case "run":
 		flags.BoolVar(&toSyslog, "syslog", false, "log to syslog instead of the standard error")
@@ -90,7 +92,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		switch name {
 		case "status":
 			err = status(config, out)
-		case "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications":
+		case "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning":
 			err = task(config, env("DYMMER_TOKEN"), name, dry, out, errOut)
 		case "run":
 			err = serve(path, env("DYM_MAILSERVER_VARIANT"), env("DYMMER_TOKEN"), toSyslog, errOut)
@@ -168,6 +170,16 @@ func task(config run.Config, secret, name string, dry bool, out, errOut io.Write
 	}
 	tasks := run.Tasks{Config: config, API: client, DryRun: dry,
 		Log: func(line string) { fmt.Fprintln(out, line) },
+		Pipe: func(input []byte, program string, args ...string) ([]byte, error) {
+			var complaint bytes.Buffer
+			cmd := exec.Command(program, args...)
+			cmd.Stdin, cmd.Stderr = bytes.NewReader(input), &complaint
+			output, err := cmd.Output()
+			if err != nil {
+				return nil, fmt.Errorf("%w: %.200s", err, strings.TrimSpace(complaint.String()))
+			}
+			return output, nil
+		},
 		Output: func(program string, args ...string) ([]byte, error) {
 			var complaint bytes.Buffer
 			cmd := exec.Command(program, args...)
@@ -180,7 +192,7 @@ func task(config run.Config, secret, name string, dry bool, out, errOut io.Write
 			return output, nil
 		}}
 	do := map[string]func(context.Context) (string, error){
-		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages, "dmarc": tasks.DMARC, "newsletters": tasks.Newsletters, "communications": tasks.Communications,
+		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages, "dmarc": tasks.DMARC, "newsletters": tasks.Newsletters, "communications": tasks.Communications, "learning": tasks.Learning,
 	}[name]
 	message, err := do(context.Background())
 	if message != "" {

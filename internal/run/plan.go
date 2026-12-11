@@ -25,6 +25,7 @@ const (
 var rhythm = map[string]struct {
 	every time.Duration
 	at    string
+	retry time.Duration
 }{
 	syncName:         {every: 5 * time.Minute},
 	"usage":          {every: time.Hour},
@@ -33,6 +34,8 @@ var rhythm = map[string]struct {
 	"dmarc":          {every: time.Hour},
 	"newsletters":    {every: 2 * time.Minute},
 	"communications": {every: 15 * time.Minute},
+	// the corrections of the users are given to the filter as soon as they arrive, and again soon if it was not there
+	"learning": {every: time.Minute, retry: time.Minute},
 }
 
 // Jobs are the functions that the daemon runs, with their calendar, in the order of Names: only those that can run
@@ -42,7 +45,7 @@ func (c Config) Jobs() ([]schedule.Job, error) {
 	available := map[string]bool{
 		syncName: true, "usage": len(c.Doveadm) > 0, "retention": c.Retention != nil,
 		"purge-storages": c.Purge != nil, "dmarc": c.DMARC != nil, "newsletters": c.Newsletters != nil,
-		"communications": c.Communications != nil,
+		"communications": c.Communications != nil, "learning": c.Learning != nil,
 	}
 	for name := range c.Schedule {
 		if _, known := rhythm[name]; !known {
@@ -58,7 +61,7 @@ func (c Config) Jobs() ([]schedule.Job, error) {
 		if calendar.Off || !available[name] {
 			continue
 		}
-		job := schedule.Job{Name: name, Every: rhythm[name].every, At: rhythm[name].at, Retry: defaultRetry}
+		job := schedule.Job{Name: name, Every: rhythm[name].every, At: rhythm[name].at, Retry: cmpOr(rhythm[name].retry, defaultRetry)}
 		if calendar.Every != "" && calendar.At != "" {
 			return nil, fmt.Errorf("the schedule of %s gives both every and at", name)
 		}
@@ -88,4 +91,11 @@ func (c Config) Jobs() ([]schedule.Job, error) {
 		return nil, fmt.Errorf("nothing is scheduled")
 	}
 	return jobs, nil
+}
+
+func cmpOr(value, fallback time.Duration) time.Duration {
+	if value != 0 {
+		return value
+	}
+	return fallback
 }

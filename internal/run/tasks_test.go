@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -379,5 +380,73 @@ func TestTheCheckSeesTheFileWhereItsOwnJailDoes(t *testing.T) {
 	}
 	if len(*checked) != 1 || !strings.HasPrefix((*checked)[0], "checker --check-notices /usr/local/etc/postfix/.notices.json.") {
 		t.Fatal(*checked)
+	}
+}
+
+func learningTask(t *testing.T, answer string, pipeErr error) (Tasks, string, *[]string) {
+	t.Helper()
+	task, _, _ := tasks(t, "")
+	queue := t.TempDir()
+	config, err := Load(writeConfig(t, task.Config, "learning:\n  queue: "+queue+"\n  owner: "+strconv.Itoa(os.Getuid())+
+		"\n  command: [feed, -j, \"learn_{kind}\"]\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Config = config
+	var piped []string
+	task.Pipe = func(input []byte, name string, args ...string) ([]byte, error) {
+		piped = append(piped, name+" "+strings.Join(args, " ")+" <"+string(input))
+		return []byte(answer), pipeErr
+	}
+	return task, queue, &piped
+}
+
+func TestTheCorrectionsOfTheUsersAreGivenToTheFilter(t *testing.T) {
+	task, queue, piped := learningTask(t, `{"success":true}`, nil)
+	os.WriteFile(filepath.Join(queue, "spam.aaaaaaaaaa"), []byte("a message"), 0o600)
+	message, err := task.Learning(context.Background())
+	if err != nil || !strings.Contains(message, "1 ") {
+		t.Fatal(message, err)
+	}
+	if len(*piped) != 1 || (*piped)[0] != "feed -j learn_spam <a message" {
+		t.Fatal(*piped)
+	}
+	if entries, _ := os.ReadDir(queue); len(entries) != 0 {
+		t.Fatal("it was not removed:", entries)
+	}
+	if status, _ := ReadStatus(task.Config.StateDir, "learning"); status.LastSuccess == "" {
+		t.Fatal("not recorded as complete")
+	}
+}
+
+func TestAFilterThatCannotLearnKeepsTheQueueAndTheRunFails(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer string
+		err    error
+	}{"down": {"", errors.New("exit status 1")}, "refused": {`{"success":false,"error":"backend down"}`, nil}} {
+		task, queue, _ := learningTask(t, c.answer, c.err)
+		os.WriteFile(filepath.Join(queue, "ham.aaaaaaaaaa"), []byte("m"), 0o600)
+		if _, err := task.Learning(context.Background()); err == nil {
+			t.Fatal(name, "no error")
+		}
+		if entries, _ := os.ReadDir(queue); len(entries) != 1 {
+			t.Fatal(name, "the queue was not kept")
+		}
+		if status, _ := ReadStatus(task.Config.StateDir, "learning"); status.LastSuccess != "" {
+			t.Fatal(name, "a failure counted as complete")
+		}
+	}
+}
+
+func TestLearningNeedsItsOwnerAndTheKindInTheCommand(t *testing.T) {
+	task, _, _ := tasks(t, "")
+	for _, section := range []string{
+		"learning: {queue: /q, command: [feed, \"{kind}\"]}\n",
+		"learning: {queue: /q, owner: 68, command: [feed]}\n",
+		"learning: {owner: 68, command: [feed, \"{kind}\"]}\n",
+	} {
+		if _, err := Load(writeConfig(t, task.Config, section), ""); err == nil {
+			t.Fatal("accepted:", section)
+		}
 	}
 }

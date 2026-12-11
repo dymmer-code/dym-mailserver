@@ -29,6 +29,8 @@ type Config struct {
 	Newsletters *Newsletters `yaml:"newsletters"`
 	// Communications is only of the server that sends the notices of the bounces.
 	Communications *Communications `yaml:"communications"`
+	// Learning is only of the server whose users correct the spam filter.
+	Learning *Learning `yaml:"learning"`
 	// Certificates are kept only if this is given.
 	Certificates *Certificates `yaml:"certificates"`
 	// Jail and JailMapsDir are only of `jails`: the jail of Postfix and MapsDir as seen from inside it.
@@ -136,6 +138,11 @@ func Load(path, variant string) (Config, error) {
 	}
 	if c := config.Communications; c != nil {
 		if err := c.complete(); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if l := config.Learning; l != nil {
+		if err := l.complete(); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dymmer-code/dym-mailserver/internal/dmarc"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
+	"github.com/dymmer-code/dym-mailserver/internal/learning"
 	"github.com/dymmer-code/dym-mailserver/internal/mailbox"
 	"github.com/dymmer-code/dym-mailserver/internal/newsletters"
 )
@@ -114,8 +115,31 @@ func (c *Communications) complete() error {
 	return nil
 }
 
+// Learning is where the corrections of the users wait, and how to give them to the spam filter.
+type Learning struct {
+	// Queue is the directory of the corrections.
+	Queue string `yaml:"queue"`
+	// Owner is the only user whose files are believed there. It has to be given: root would be a poor default.
+	Owner *int `yaml:"owner"`
+	// Command feeds the filter a message that it is given on its standard input; `{kind}` is spam or ham.
+	Command []string `yaml:"command"`
+}
+
+func (l *Learning) complete() error {
+	if l.Queue == "" || !filepath.IsAbs(l.Queue) {
+		return errors.New("the learning section needs the directory of the corrections, with its whole path")
+	}
+	if l.Owner == nil {
+		return errors.New("the learning section needs the owner: the user whose files in the queue are believed")
+	}
+	if len(l.Command) == 0 || !slices.ContainsFunc(l.Command, func(a string) bool { return strings.Contains(a, "{kind}") }) {
+		return errors.New("the learning section needs the command that feeds the filter, with {kind} in it")
+	}
+	return nil
+}
+
 // Names are the runs whose status is kept.
-var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications"}
+var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning"}
 
 // MailboxAPI is what these runs need of Dymmer.
 type MailboxAPI interface {
@@ -133,7 +157,9 @@ type Tasks struct {
 	API    MailboxAPI
 	DryRun bool
 	Output mailbox.Command
-	Log    func(string)
+	// Pipe runs a command with this on its standard input, and gives what it printed.
+	Pipe func(input []byte, program string, args ...string) ([]byte, error)
+	Log  func(string)
 }
 
 // Usage measures the mailboxes and reports it.
@@ -306,6 +332,34 @@ func (t Tasks) Communications(ctx context.Context) (string, error) {
 			return "", false, err
 		}
 		return "templates installed", true, nil
+	})
+}
+
+// Learning gives the spam filter the corrections of the users, oldest first, as long as it can learn.
+func (t Tasks) Learning(ctx context.Context) (string, error) {
+	return t.do(ctx, "learning", func(context.Context) (string, bool, error) {
+		section := t.Config.Learning
+		if section == nil {
+			return "", false, errors.New("learning needs the learning section of the configuration")
+		}
+		if t.DryRun {
+			entries, err := os.ReadDir(section.Queue)
+			return fmt.Sprintf("dry run: %d entries wait in the queue", len(entries)), false, err
+		}
+		queue := learning.Queue{Dir: section.Queue, Owner: *section.Owner, Log: t.Log, Now: time.Now,
+			Learn: func(kind string, data []byte) (bool, error) {
+				command := slices.Clone(section.Command)
+				for i := range command {
+					command[i] = strings.ReplaceAll(command[i], "{kind}", kind)
+				}
+				answer, err := t.Pipe(data, command[0], command[1:]...)
+				if err != nil {
+					return false, err
+				}
+				return learning.Understood(kind, answer)
+			}}
+		result, err := queue.Drain()
+		return fmt.Sprintf("%d corrections learned, %d discarded", result.Learned, result.Discarded), err == nil, err
 	})
 }
 

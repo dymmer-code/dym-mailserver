@@ -46,6 +46,9 @@ func TestOnlyWhatIsConfiguredIsScheduledWithTheRhythmOfTheCronsOfToday(t *testin
 	if got := plan(t, "variant: jails\ncommunications: {file: /tmp/n, check: [c, \"{file}\"]}\n"); !strings.Contains(got, "communications 15m0s retry 15m0s") {
 		t.Fatal(got)
 	}
+	if got := plan(t, "variant: jails\nlearning: {queue: /q, owner: 68, command: [c, \"{kind}\"]}\n"); !strings.Contains(got, "learning 1m0s retry 1m0s") {
+		t.Fatal(got)
+	}
 	// without doveadm nothing that reads mailboxes can run, and what has no section does not run
 	if got := plan(t, "variant: docker\n"); got != "sync 5m0s retry 15m0s" {
 		t.Fatal(got)
