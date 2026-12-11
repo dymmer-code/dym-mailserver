@@ -1,9 +1,9 @@
 # dym mailserver
 
 The plugin of [`dym`](https://github.com/dymmer-code/dym) for the mail server of a host that takes its domains and
-addresses from [Dymmer](https://dymmer.com). Today it keeps DKIM, the users of Dovecot,
-the maps of Postfix and the TLS certificates up to date, and
-looks after the mail kept for each mailbox, and deposits the DMARC reports that arrive.
+addresses from [Dymmer](https://dymmer.com). It keeps DKIM, the users of Dovecot, the maps of Postfix and the TLS
+certificates up to date, looks after the mail kept for each mailbox, deposits the DMARC reports that arrive and tells
+Dymmer what happened to the messages of its newsletters.
 
 ## Install
 
