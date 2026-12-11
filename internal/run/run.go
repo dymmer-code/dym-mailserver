@@ -302,6 +302,8 @@ func record(dir, name, message string, failure error, complete bool) {
 		status.Message = failure.Error()
 	} else if complete {
 		status.LastSuccess = status.At
+		// What a monitor reads: the date of this file only moves with a complete run.
+		_ = touch(filepath.Join(dir, name+".last-success"))
 	}
 	content, err := json.Marshal(status)
 	if err == nil {

@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,5 +219,26 @@ func TestNewslettersReadTheRecordThroughItsProgramAndDeposit(t *testing.T) {
 	status, err := ReadStatus(task.Config.StateDir, "newsletters")
 	if err != nil || !status.OK || status.LastSuccess == "" {
 		t.Fatal(status, err)
+	}
+}
+
+func TestOnlyACompleteRunLeavesTheMarkerThatTheMonitorReads(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "usage.last-success")
+	record(dir, "usage", "ok", nil, false)
+	record(dir, "usage", "failed", errors.New("x"), true)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a run that was not complete or failed left the marker")
+	}
+	record(dir, "usage", "ok", nil, true)
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(marker, old, old)
+	record(dir, "usage", "failed", errors.New("x"), true)
+	if info, err := os.Stat(marker); err != nil || info.ModTime().After(old.Add(time.Minute)) {
+		t.Fatal("a failure moved the marker", err)
+	}
+	record(dir, "usage", "ok", nil, true)
+	if info, _ := os.Stat(marker); time.Since(info.ModTime()) > time.Minute {
+		t.Fatal("a complete run did not move the marker")
 	}
 }

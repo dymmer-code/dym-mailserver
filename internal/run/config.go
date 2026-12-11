@@ -42,7 +42,9 @@ type Config struct {
 	JailDKIMDir string `yaml:"jail_dkim_dir"`
 	DKIMOwner   string `yaml:"dkim_owner"`
 	PauseFile   string `yaml:"pause_file"`
-	StateDir    string `yaml:"state_dir"`
+	// Schedule changes when `run` runs each function.
+	Schedule map[string]Calendar `yaml:"schedule"`
+	StateDir string              `yaml:"state_dir"`
 	// After are commands run after each complete run, for what is particular to one installation.
 	After [][]string `yaml:"after"`
 }

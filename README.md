@@ -163,6 +163,38 @@ the token, the recipient and the domain belong together. The mailbox is never ch
 and the messages read are only kept once Dymmer has answered, so a failure is retried. For the later bounces, Postfix
 has to deliver `bounce+<32 hex>@any-domain` to that mailbox, which is its own configuration.
 
+## Running as a service
+
+`dym mailserver run` stays running and does every function on its own calendar, so nothing else has to schedule it:
+
+```sh
+dym mailserver run --syslog
+```
+
+Only what can run here is scheduled: `sync`, `usage` if `doveadm` is known, and `retention`, `purge-storages`, `dmarc` and
+`newsletters` if their section is in the configuration. Each function runs by itself, never twice at once, and a slow one
+does not hold back the others. They start a few seconds apart. The pause file and the maintenance of Dymmer are respected
+as in a single run, and a failed run is tried again after 15 minutes at most. Only what changed or failed is logged.
+
+| Function | Default |
+|---|---|
+| `sync` | every 5 minutes |
+| `newsletters` | every 2 minutes |
+| `usage`, `dmarc`, `purge-storages` | every hour |
+| `retention` | every day at 04:35 |
+
+```yaml
+schedule:
+  sync: {every: 10m, retry: 5m}   # at least 10s
+  retention: {at: "03:00"}        # local time; every or at, not both
+  dmarc: {off: true}
+```
+
+`SIGHUP` reads the configuration again (an invalid one is reported and the running one stays), and `SIGTERM` stops it
+after the runs in progress, which are never cut off. Only one daemon runs per state directory. The runs by hand
+(`dym mailserver usage`) share the same locks and status. A complete run also touches
+`<state_dir>/<function>.last-success`, which a monitor can read: its date does not move with a failure.
+
 ## What it guarantees
 
 - If the identities of one domain cannot be read or have a value that is not acceptable, none are published.

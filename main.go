@@ -32,6 +32,7 @@ const usage = `usage: dym mailserver <command>
   dmarc [--dry-run]  deposit in Dymmer the DMARC reports that arrived in their mailbox
   newsletters [--dry-run]
                      tell Dymmer what happened to the messages of its newsletters
+  run [--syslog]     stay running and do each of the above on its own calendar (see schedule in the configuration)
   status             how the last runs went
   version
 
@@ -56,7 +57,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		path = "/usr/local/etc/dym/mailserver.yaml"
 	}
 	flags.StringVar(&path, "config", path, "configuration file")
-	dry := false
+	dry, toSyslog := false, false
 	switch name {
 	case "version":
 		fmt.Fprintln(out, version)
@@ -66,6 +67,8 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		return 0
 	case "sync", "usage", "retention", "purge-storages", "dmarc", "newsletters":
 		flags.BoolVar(&dry, "dry-run", false, "only say what would change")
+	case "run":
+		flags.BoolVar(&toSyslog, "syslog", false, "log to syslog instead of the standard error")
 	case "status", "import-dkim-key":
 	default:
 		fmt.Fprint(errOut, usage)
@@ -87,6 +90,8 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 			err = status(config, out)
 		case "usage", "retention", "purge-storages", "dmarc", "newsletters":
 			err = task(config, env("DYMMER_TOKEN"), name, dry, out, errOut)
+		case "run":
+			err = serve(path, env("DYM_MAILSERVER_VARIANT"), env("DYMMER_TOKEN"), toSyslog, errOut)
 		case "import-dkim-key":
 			err = importKey(config, env("DYMMER_TOKEN"), flags.Arg(0), flags.Arg(1), out, errOut)
 		default:
