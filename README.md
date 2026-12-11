@@ -208,6 +208,25 @@ learning:
 - Links, files of another user and files with more than one name are never read.
 - It runs every minute, and again a minute after a failure.
 
+## Record of deliveries
+
+Only with a `cdr` section (and where the log of Postfix can be read). The plugin builds, from the log of Postfix and
+its rotations (plain, `.gz` or `.bz2`), one row per attempt to deliver a message to a recipient, in a SQLite file:
+who, when, the relay, the answer and what became of it. No bodies, subjects or passwords are kept.
+
+```yaml
+cdr:
+  db: /var/db/mail-cdr/cdr.sqlite          # the default
+  log: /var/log/maillog                    # the log of Postfix
+  # journal: postfix                       # or the journal of this container
+  # retention_days: 90                     # 7 to 365
+```
+
+It runs every minute inside `run`, and `dym mailserver cdr collect|export|status` is the same interface the
+newsletters read (`export --after N --limit M`). What is read and where it stopped are saved together, a log that was
+rotated or truncated without being read is recorded as a gap, and the run fails while there are gaps. It stops
+without losing anything if there is less than 1 GiB free.
+
 ## Running as a service
 
 `dym mailserver run` stays running and does every function on its own calendar, so nothing else has to schedule it:

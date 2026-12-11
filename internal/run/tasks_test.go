@@ -450,3 +450,30 @@ func TestLearningNeedsItsOwnerAndTheKindInTheCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestTheRecordOfDeliveriesIsKeptByTheDaemon(t *testing.T) {
+	task, _, _ := tasks(t, "")
+	dir := t.TempDir()
+	log := filepath.Join(dir, "maillog")
+	os.WriteFile(log, []byte("Oct  3 04:00:00 postfix postfix/qmgr[1]: AB1: from=<s@x.test>, size=1, nrcpt=1 (queue active)\n"), 0o600)
+	config, err := Load(writeConfig(t, task.Config, "cdr:\n  db: "+filepath.Join(dir, "cdr.sqlite")+"\n  log: "+log+"\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Config = config
+	message, err := task.CDR(context.Background())
+	if err != nil || !strings.Contains(message, "1 lines") {
+		t.Fatal(message, err)
+	}
+	if status, _ := ReadStatus(task.Config.StateDir, "cdr"); status.LastSuccess == "" {
+		t.Fatal("not recorded as complete")
+	}
+	if message, err := task.CDR(context.Background()); err != nil || !strings.Contains(message, "0 lines") {
+		t.Fatal(message, err)
+	}
+	// no log: the collection fails, it is not a success
+	os.Remove(log)
+	if _, err := task.CDR(context.Background()); err == nil {
+		t.Fatal("a missing log is not a success")
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/dymmer-code/dym-mailserver/internal/cdr"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/run"
 )
@@ -36,6 +37,8 @@ const usage = `usage: dym mailserver <command>
                      install the templates of the notices that Postfix sends, once they are checked
   learning [--dry-run]
                      give the spam filter the corrections of the users (the messages they moved to or out of spam)
+  cdr collect|export|status
+                     the record of what the server sent (see the README); run collects it itself
   run [--syslog]     stay running and do each of the above on its own calendar (see schedule in the configuration)
   status             how the last runs went
   version
@@ -62,6 +65,13 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 	}
 	flags.StringVar(&path, "config", path, "configuration file")
 	dry, toSyslog := false, false
+	if name == "cdr" {
+		if err := cdr.Main(args[1:], out); err != nil {
+			fmt.Fprintln(errOut, "dym mailserver:", err)
+			return 1
+		}
+		return 0
+	}
 	switch name {
 	case "version":
 		fmt.Fprintln(out, version)
@@ -192,7 +202,7 @@ func task(config run.Config, secret, name string, dry bool, out, errOut io.Write
 			return output, nil
 		}}
 	do := map[string]func(context.Context) (string, error){
-		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages, "dmarc": tasks.DMARC, "newsletters": tasks.Newsletters, "communications": tasks.Communications, "learning": tasks.Learning,
+		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages, "dmarc": tasks.DMARC, "newsletters": tasks.Newsletters, "communications": tasks.Communications, "learning": tasks.Learning, "cdr": tasks.CDR,
 	}[name]
 	message, err := do(context.Background())
 	if message != "" {

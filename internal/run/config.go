@@ -29,6 +29,8 @@ type Config struct {
 	Newsletters *Newsletters `yaml:"newsletters"`
 	// Communications is only of the server that sends the notices of the bounces.
 	Communications *Communications `yaml:"communications"`
+	// CDR keeps the record of the deliveries: only where the log of Postfix is.
+	CDR *CDR `yaml:"cdr"`
 	// Learning is only of the server whose users correct the spam filter.
 	Learning *Learning `yaml:"learning"`
 	// Certificates are kept only if this is given.

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dymmer-code/dym-mailserver/internal/cdr"
 	"github.com/dymmer-code/dym-mailserver/internal/dmarc"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/learning"
@@ -138,8 +139,19 @@ func (l *Learning) complete() error {
 	return nil
 }
 
+// CDR is the record of what the server sent, which the newsletters read.
+type CDR struct {
+	// DB and Log are the places of the record and of the log of Postfix; the defaults are the ones of the jails.
+	DB  string `yaml:"db"`
+	Log string `yaml:"log"`
+	// Journal reads the journal of this container instead of the log.
+	Journal string `yaml:"journal"`
+	// Days is how long it is kept, 90 by default.
+	Days int `yaml:"retention_days"`
+}
+
 // Names are the runs whose status is kept.
-var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning"}
+var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning", "cdr"}
 
 // MailboxAPI is what these runs need of Dymmer.
 type MailboxAPI interface {
@@ -360,6 +372,24 @@ func (t Tasks) Learning(ctx context.Context) (string, error) {
 			}}
 		result, err := queue.Drain()
 		return fmt.Sprintf("%d corrections learned, %d discarded", result.Learned, result.Discarded), err == nil, err
+	})
+}
+
+// CDR takes into the record what the log of Postfix says about its deliveries.
+func (t Tasks) CDR(ctx context.Context) (string, error) {
+	return t.do(ctx, "cdr", func(context.Context) (string, bool, error) {
+		section := t.Config.CDR
+		if section == nil {
+			return "", false, errors.New("cdr needs the cdr section of the configuration")
+		}
+		if t.DryRun {
+			return "dry run: nothing is collected", false, nil
+		}
+		taken, err := cdr.Collect(cdr.Options{DB: section.DB, Log: section.Log, Journal: section.Journal, Days: section.Days})
+		if errors.Is(err, cdr.ErrBusy) {
+			return "nothing done: another run has the record", false, nil
+		}
+		return fmt.Sprintf("%d lines taken", taken), err == nil, err
 	})
 }
 
