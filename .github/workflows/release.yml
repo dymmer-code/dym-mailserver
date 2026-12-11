@@ -18,7 +18,8 @@ jobs:
           go-version: stable
           cache: false
       - name: The tag is the version of the package
-        run: test "v$(sed -n 's/^version: //p' plugin.yaml)" = "$GITHUB_REF_NAME"
+        run: |
+          test "v$(sed -n 's/^version: //p' plugin.yaml)" = "$GITHUB_REF_NAME"
       - run: make test
       - run: make package
       - name: Publish the release
