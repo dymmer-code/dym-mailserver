@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -23,7 +24,12 @@ const usage = `usage: dym mailserver <command>
   sync [--dry-run]   bring DKIM, users, maps and certificates up to date with Dymmer
   import-dkim-key <domain> <file>
                      install the original key of a domain whose DKIM record already exists
-  status             how the last run went
+  usage [--dry-run]  tell Dymmer how much each mailbox takes
+  retention [--dry-run]
+                     expire what is old in the Spam and Trash folders
+  purge-storages [--dry-run]
+                     delete the mail of the mailboxes that are gone, once their time is up
+  status             how the last runs went
   version
 
 The configuration is /usr/local/etc/dym/mailserver.yaml, or --config, or DYM_MAILSERVER_CONFIG. Without a file,
@@ -55,7 +61,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 	case "help", "--help", "-h":
 		fmt.Fprint(out, usage)
 		return 0
-	case "sync":
+	case "sync", "usage", "retention", "purge-storages":
 		flags.BoolVar(&dry, "dry-run", false, "only say what would change")
 	case "status", "import-dkim-key":
 	default:
@@ -76,6 +82,8 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		switch name {
 		case "status":
 			err = status(config, out)
+		case "usage", "retention", "purge-storages":
+			err = task(config, env("DYMMER_TOKEN"), name, dry, out, errOut)
 		case "import-dkim-key":
 			err = importKey(config, env("DYMMER_TOKEN"), flags.Arg(0), flags.Arg(1), out, errOut)
 		default:
@@ -143,20 +151,59 @@ func synchronize(config run.Config, secret string, dry bool, out, errOut io.Writ
 	return nil
 }
 
-func status(config run.Config, out io.Writer) error {
-	state, err := run.ReadStatus(config.StateDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("it has never run")
-	} else if err != nil {
+func task(config run.Config, secret, name string, dry bool, out, errOut io.Writer) error {
+	client, err := dymmer.New(config.APIURL, secret, version)
+	if err != nil {
 		return err
 	}
-	last := state.LastSuccess
-	if last == "" {
-		last = "never"
+	tasks := run.Tasks{Config: config, API: client, DryRun: dry,
+		Log: func(line string) { fmt.Fprintln(out, line) },
+		Output: func(program string, args ...string) ([]byte, error) {
+			var complaint bytes.Buffer
+			cmd := exec.Command(program, args...)
+			cmd.Stderr = &complaint
+			output, err := cmd.Output()
+			if err != nil {
+				lines := strings.Split(strings.TrimSpace(complaint.String()), "\n")
+				return nil, fmt.Errorf("%w: %.200s", err, lines[len(lines)-1])
+			}
+			return output, nil
+		}}
+	do := map[string]func(context.Context) (string, error){
+		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages,
+	}[name]
+	message, err := do(context.Background())
+	if message != "" {
+		fmt.Fprintln(out, message)
 	}
-	fmt.Fprintf(out, "last run: %s (%s)\nlast complete run: %s\n", state.At, state.Message, last)
-	if !state.OK {
-		return errors.New("the last run failed")
+	return err
+}
+
+func status(config run.Config, out io.Writer) error {
+	found := false
+	var failed []string
+	for _, name := range run.Names {
+		state, err := run.ReadStatus(config.StateDir, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		found = true
+		last := state.LastSuccess
+		if last == "" {
+			last = "never"
+		}
+		fmt.Fprintf(out, "%s: last run: %s (%s)\n%s: last complete run: %s\n", name, state.At, state.Message, name, last)
+		if !state.OK {
+			failed = append(failed, name)
+		}
+	}
+	if !found {
+		return errors.New("it has never run")
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("the last run failed: %s", strings.Join(failed, ", "))
 	}
 	return nil
 }

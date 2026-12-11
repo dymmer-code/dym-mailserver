@@ -56,7 +56,8 @@ type Status struct {
 }
 
 const (
-	statusFile  = "status.json"
+	syncName    = "sync"
+	syncLock    = "lock"
 	pendingFile = "apply-pending"
 	marker      = ".generation"
 )
@@ -69,7 +70,7 @@ func (s Syncer) Run(ctx context.Context) (Result, error) {
 	if s.DryRun {
 		return s.pass(ctx)
 	}
-	unlock, ok, err := lock(s.Config.StateDir)
+	unlock, ok, err := lock(s.Config.StateDir, syncLock)
 	if err != nil {
 		return Result{}, err
 	}
@@ -152,7 +153,7 @@ func (s Syncer) own(file string) error {
 
 // ImportKey installs the original DKIM key of a domain of this server, under the same lock as a run.
 func (s Syncer) ImportKey(ctx context.Context, domain, source string) error {
-	unlock, ok, err := lock(s.Config.StateDir)
+	unlock, ok, err := lock(s.Config.StateDir, syncLock)
 	if err != nil {
 		return err
 	}
@@ -286,28 +287,40 @@ func rows(users string) (n int) {
 }
 
 func (s Syncer) record(result Result, failure error) {
-	previous, _ := ReadStatus(s.Config.StateDir)
-	status := Status{At: time.Now().UTC().Format(time.RFC3339), OK: failure == nil, LastSuccess: previous.LastSuccess}
-	switch {
-	case failure != nil:
+	message := fmt.Sprintf("%d domains, %d users", result.Domains, result.Users)
+	if result.Skipped != "" {
+		message = result.Skipped
+	}
+	record(s.Config.StateDir, syncName, message, failure, result.Skipped == "")
+}
+
+// record keeps how a run went; the date of the last success only moves with a complete one.
+func record(dir, name, message string, failure error, complete bool) {
+	previous, _ := ReadStatus(dir, name)
+	status := Status{At: time.Now().UTC().Format(time.RFC3339), OK: failure == nil, Message: message, LastSuccess: previous.LastSuccess}
+	if failure != nil {
 		status.Message = failure.Error()
-	case result.Skipped != "":
-		status.Message = result.Skipped
-	default:
-		status.Message = fmt.Sprintf("%d domains, %d users", result.Domains, result.Users)
+	} else if complete {
 		status.LastSuccess = status.At
 	}
 	content, err := json.Marshal(status)
 	if err == nil {
 		// Not being able to keep the status does not undo the run.
-		_ = replace(filepath.Join(s.Config.StateDir, statusFile), string(content)+"\n")
+		_ = replace(filepath.Join(dir, statusFile(name)), string(content)+"\n")
 	}
 }
 
-// ReadStatus gives how the last run went.
-func ReadStatus(dir string) (Status, error) {
+func statusFile(name string) string {
+	if name == syncName {
+		return "status.json"
+	}
+	return "status-" + name + ".json"
+}
+
+// ReadStatus gives how the last run of one of Names went.
+func ReadStatus(dir, name string) (Status, error) {
 	var status Status
-	content, err := os.ReadFile(filepath.Join(dir, statusFile))
+	content, err := os.ReadFile(filepath.Join(dir, statusFile(name)))
 	if err != nil {
 		return status, err
 	}

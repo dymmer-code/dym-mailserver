@@ -207,7 +207,7 @@ func TestPauseAndDryRunWriteNothing(t *testing.T) {
 	if err != nil || len(result.Changed) != 5 || h.users() != "" || len(h.commands) != 0 {
 		t.Fatalf("%+v %v %v", result, err, h.commands)
 	}
-	if _, err := ReadStatus(h.config.StateDir); err == nil {
+	if _, err := ReadStatus(h.config.StateDir, "sync"); err == nil {
 		t.Fatal("a dry run was recorded")
 	}
 }
@@ -240,7 +240,7 @@ func TestWhatFailedToApplyIsTriedAgain(t *testing.T) {
 	if _, err := h.run(false); err == nil {
 		t.Fatal("no error")
 	}
-	status, err := ReadStatus(h.config.StateDir)
+	status, err := ReadStatus(h.config.StateDir, "sync")
 	if err != nil || status.OK || status.LastSuccess != "" {
 		t.Fatalf("%+v %v", status, err)
 	}
@@ -251,7 +251,7 @@ func TestWhatFailedToApplyIsTriedAgain(t *testing.T) {
 	if !strings.Contains(strings.Join(h.commands, "\n"), "postfix reload") {
 		t.Fatalf("not retried: %v", h.commands)
 	}
-	status, err = ReadStatus(h.config.StateDir)
+	status, err = ReadStatus(h.config.StateDir, "sync")
 	if err != nil || !status.OK || status.LastSuccess == "" {
 		t.Fatalf("%+v %v", status, err)
 	}
@@ -259,7 +259,7 @@ func TestWhatFailedToApplyIsTriedAgain(t *testing.T) {
 
 func TestOnlyOneRunsAtATime(t *testing.T) {
 	h := newHost(t, "docker")
-	unlock, ok, err := lock(h.config.StateDir)
+	unlock, ok, err := lock(h.config.StateDir, syncLock)
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestAKeyThatFailsDoesNotStopTheRest(t *testing.T) {
 	if h.users() == "" || len(h.source.records["two.test"]) != 1 {
 		t.Fatal("the other work was not done")
 	}
-	status, _ := ReadStatus(h.config.StateDir)
+	status, _ := ReadStatus(h.config.StateDir, "sync")
 	if status.OK || status.LastSuccess != "" {
 		t.Fatalf("%+v", status)
 	}

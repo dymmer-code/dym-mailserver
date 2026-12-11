@@ -39,11 +39,11 @@ func owned(path string, uid, gid int) bool {
 }
 
 // lock says whether this run is the only one; the lock goes away with the process.
-func lock(dir string) (unlock func(), ok bool, err error) {
+func lock(dir, name string) (unlock func(), ok bool, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, err
 	}
-	file, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, false, err
 	}

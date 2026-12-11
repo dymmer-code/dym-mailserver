@@ -2,7 +2,8 @@
 
 The plugin of [`dym`](https://github.com/dymmer-code/dym) for the mail server of a host that takes its domains and
 addresses from [Dymmer](https://dymmer.com). Today it keeps DKIM, the users of Dovecot,
-the maps of Postfix and the TLS certificates up to date.
+the maps of Postfix and the TLS certificates up to date, and
+looks after the mail kept for each mailbox.
 
 ## Install
 
@@ -79,6 +80,39 @@ for again 30 days before its end. Using it means accepting the terms of the CA.
 Where each file goes follows the variant, and can be changed with `default` (list of `dir`, `cert`, `key`),
 `sni_dir`, `sni_dir_inside`, `dovecot_conf`, `bundle_dir`, `bundle_dir_inside` and `postfix_map`. Dovecot has to
 include `dovecot_conf`, and Postfix to have `tls_server_sni_maps = hash:` of `postfix_map`.
+
+## Mailboxes
+
+Three runs of their own, to be scheduled apart from `sync`:
+
+```sh
+dym mailserver usage            # tell Dymmer how much each mailbox takes
+dym mailserver retention        # expire what is old in Spam and Trash
+dym mailserver purge-storages   # delete the mail of the mailboxes that are gone
+```
+
+`usage` and `retention` need `doveadm`: `jails` runs it in the jail of Dovecot; elsewhere, give it as `doveadm`
+(a command, e.g. `[doveadm]`). `purge-storages` only needs the mail directory (`mail_root`).
+
+**`retention` and `purge-storages` delete nothing until their section says `apply: true`.**
+
+```yaml
+retention:
+  apply: false
+  days: 60
+  folders: [Junk, Trash]            # exact names; never INBOX
+  snapshot_dataset: pool/mail       # ZFS, optional
+purge:
+  apply: false
+  max: 3                            # storages for each run
+  snapshot_dataset: pool/mail
+```
+
+- With a snapshot configured, nothing is deleted if it cannot be taken (the last 7 and 10 are kept).
+- The purge asks Dymmer again before each directory, uses its clock, never touches a home that a user has nor
+  follows a link.
+- A mailbox that `retention` cannot read is left whole and the run fails; the others are done.
+- `usage` reports every mailbox or none.
 
 ## What it guarantees
 

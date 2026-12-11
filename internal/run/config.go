@@ -18,6 +18,11 @@ type Config struct {
 	MapsDir   string `yaml:"maps_dir"`
 	// DovecotJail is only of `jails`.
 	DovecotJail string `yaml:"dovecot_jail"`
+	// Doveadm is how to run it, and MailRoot where the mail is: for `usage`, `retention` and `purge-storages`.
+	Doveadm   []string   `yaml:"doveadm"`
+	MailRoot  string     `yaml:"mail_root"`
+	Retention *Retention `yaml:"retention"`
+	Purge     *Purge     `yaml:"purge"`
 	// Certificates are kept only if this is given.
 	Certificates *Certificates `yaml:"certificates"`
 	// Jail and JailMapsDir are only of `jails`: the jail of Postfix and MapsDir as seen from inside it.
@@ -48,6 +53,7 @@ func Defaults(variant string) (Config, error) {
 	case "docker":
 		config.UsersFile = "/dovecot-users/users"
 		config.MapsDir = "/etc/postfix/dynamic"
+		config.MailRoot = "/mail"
 		config.DKIMDir = "/var/lib/rspamd/dkim"
 		config.DKIMUID, config.DKIMGID = 11333, 11333
 		config.PauseFile = "/run/sync/paused"
@@ -61,6 +67,8 @@ func Defaults(variant string) (Config, error) {
 		config.DKIMUID, config.DKIMGID = -1, -1
 		config.RspamdJail = "rspamd"
 		config.DovecotJail = "dovecot"
+		config.MailRoot = jails + "/dovecot/root/mail"
+		config.Doveadm = []string{"/usr/sbin/jexec", "dovecot", "doveadm"}
 		config.JailDKIMDir = "/var/lib/rspamd/dkim"
 		config.DKIMOwner = "rspamd:rspamd"
 		config.PauseFile = "/var/db/mail-sync-paused"
@@ -101,6 +109,12 @@ func Load(path, variant string) (Config, error) {
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&config); err != nil && err != io.EOF {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if r := config.Retention; r != nil && r.Days == 0 {
+		r.Days = 60
+	}
+	if p := config.Purge; p != nil && p.Max == 0 {
+		p.Max = 3
 	}
 	if config.Certificates != nil {
 		if err := config.Certificates.complete(config); err != nil {

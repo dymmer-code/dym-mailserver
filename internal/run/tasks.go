@@ -1,0 +1,138 @@
+package run
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
+	"github.com/dymmer-code/dym-mailserver/internal/mailbox"
+)
+
+// Retention is what expires: only with Apply.
+type Retention struct {
+	Apply bool `yaml:"apply"`
+	Days  int  `yaml:"days"`
+	// Folders are the exact names of the Spam and Trash folders.
+	Folders         []string `yaml:"folders"`
+	SnapshotDataset string   `yaml:"snapshot_dataset"`
+}
+
+// Purge is how the mail of the mailboxes that are gone is deleted: only with Apply.
+type Purge struct {
+	Apply           bool   `yaml:"apply"`
+	Max             int    `yaml:"max"`
+	SnapshotDataset string `yaml:"snapshot_dataset"`
+}
+
+// Names are the runs whose status is kept.
+var Names = []string{syncName, "usage", "retention", "purge-storages"}
+
+// MailboxAPI is what these runs need of Dymmer.
+type MailboxAPI interface {
+	mailbox.UsageAPI
+	mailbox.StorageAPI
+}
+
+// Tasks are the runs on the mailboxes, each one with its own lock and status: they have their own pace.
+type Tasks struct {
+	Config Config
+	API    MailboxAPI
+	DryRun bool
+	Output mailbox.Command
+	Log    func(string)
+}
+
+// Usage measures the mailboxes and reports it.
+func (t Tasks) Usage(ctx context.Context) (string, error) {
+	return t.do(ctx, "usage", func(ctx context.Context) (string, bool, error) {
+		doveadm, err := t.doveadm()
+		if err != nil {
+			return "", false, err
+		}
+		count, bytes, err := mailbox.Usage{API: t.API, Doveadm: doveadm, MailRoot: t.Config.MailRoot, DryRun: t.DryRun}.Run(ctx)
+		return fmt.Sprintf("%d mailboxes, %d bytes", count, bytes), true, err
+	})
+}
+
+// Retention expires what is old in the configured folders, or says what it would.
+func (t Tasks) Retention(ctx context.Context) (string, error) {
+	return t.do(ctx, "retention", func(ctx context.Context) (string, bool, error) {
+		section := t.Config.Retention
+		if section == nil {
+			return "", false, errors.New("retention needs the retention section of the configuration, with its folders")
+		}
+		doveadm, err := t.doveadm()
+		if err != nil {
+			return "", false, err
+		}
+		apply := section.Apply && !t.DryRun
+		result, err := mailbox.Retention{API: t.API, Doveadm: doveadm, Folders: section.Folders, Days: section.Days,
+			Apply:    apply,
+			Snapshot: mailbox.Snapshot(t.Output, section.SnapshotDataset, "mail-retention-", 7, time.Now),
+		}.Run(ctx)
+		for _, left := range result.Failed {
+			t.Log("mailbox left alone: " + left)
+		}
+		verb := "would expire"
+		if apply {
+			verb = "expired"
+		}
+		return fmt.Sprintf("%s %d messages (%d bytes) of %d mailboxes", verb, result.Messages, result.Bytes, result.Mailboxes), apply, err
+	})
+}
+
+// PurgeStorages deletes the mail of the mailboxes that are gone, or says what it would.
+func (t Tasks) PurgeStorages(ctx context.Context) (string, error) {
+	return t.do(ctx, "purge-storages", func(ctx context.Context) (string, bool, error) {
+		section := t.Config.Purge
+		if section == nil {
+			section = &Purge{Max: 3}
+		}
+		apply := section.Apply && !t.DryRun
+		count, err := mailbox.Purge{API: t.API, MailRoot: t.Config.MailRoot, UsersFile: t.Config.UsersFile,
+			Max: section.Max, Apply: apply, Log: t.Log,
+			Snapshot: mailbox.Snapshot(t.Output, section.SnapshotDataset, "mail-storage-purge-", 10, time.Now),
+		}.Run(ctx)
+		if !apply {
+			return "simulation: nothing is deleted", false, err
+		}
+		return fmt.Sprintf("%d storages deleted", count), true, err
+	})
+}
+
+func (t Tasks) doveadm() (mailbox.Doveadm, error) {
+	command := t.Config.Doveadm
+	if len(command) == 0 {
+		return nil, errors.New("there is no doveadm to run here: give it in the configuration as `doveadm`")
+	}
+	return func(args ...string) ([]byte, error) {
+		return t.Output(command[0], append(command[1:len(command):len(command)], args...)...)
+	}, nil
+}
+
+// do runs one of them under its pause and lock; `complete` says whether it counts as done and not only simulated.
+func (t Tasks) do(ctx context.Context, name string, pass func(context.Context) (string, bool, error)) (string, error) {
+	if exists(t.Config.PauseFile) {
+		return fmt.Sprintf("nothing done: paused (%s exists)", t.Config.PauseFile), nil
+	}
+	if !t.DryRun {
+		unlock, ok, err := lock(t.Config.StateDir, "lock-"+name)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "nothing done: another run is in progress", nil
+		}
+		defer unlock()
+	}
+	message, complete, err := pass(ctx)
+	if errors.Is(err, dymmer.ErrMaintenance) {
+		message, complete, err = "nothing done: "+err.Error(), false, nil
+	}
+	if !t.DryRun {
+		record(t.Config.StateDir, name, message, err, complete)
+	}
+	return message, err
+}
