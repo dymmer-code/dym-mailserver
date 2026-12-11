@@ -20,7 +20,9 @@ var version = "dev"
 
 const usage = `usage: dym mailserver <command>
 
-  sync [--dry-run]   bring the users of Dovecot and the maps of Postfix up to date with Dymmer
+  sync [--dry-run]   bring DKIM, the users of Dovecot and the maps of Postfix up to date with Dymmer
+  import-dkim-key <domain> <file>
+                     install the original key of a domain whose DKIM record already exists
   status             how the last run went
   version
 
@@ -55,20 +57,28 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		return 0
 	case "sync":
 		flags.BoolVar(&dry, "dry-run", false, "only say what would change")
-	case "status":
+	case "status", "import-dkim-key":
 	default:
 		fmt.Fprint(errOut, usage)
 		return 2
 	}
-	if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
+	arguments := 0
+	if name == "import-dkim-key" {
+		arguments = 2
+	}
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != arguments {
+		fmt.Fprint(errOut, usage)
 		return 2
 	}
 
 	config, err := run.Load(path, env("DYM_MAILSERVER_VARIANT"))
 	if err == nil {
-		if name == "status" {
+		switch name {
+		case "status":
 			err = status(config, out)
-		} else {
+		case "import-dkim-key":
+			err = importKey(config, env("DYMMER_TOKEN"), flags.Arg(0), flags.Arg(1), out, errOut)
+		default:
 			err = synchronize(config, env("DYMMER_TOKEN"), dry, out, errOut)
 		}
 	}
@@ -79,17 +89,40 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 	return 0
 }
 
-func synchronize(config run.Config, secret string, dry bool, out, errOut io.Writer) error {
+func syncer(config run.Config, secret string, errOut io.Writer) (run.Syncer, error) {
 	client, err := dymmer.New(config.APIURL, secret, version)
 	if err != nil {
-		return err
+		return run.Syncer{}, err
 	}
-	syncer := run.Syncer{Config: config, Source: client, DryRun: dry, Exec: func(name string, args ...string) error {
+	return run.Syncer{Config: config, Source: client, Exec: func(name string, args ...string) error {
 		cmd := exec.Command(name, args...)
 		cmd.Stdout, cmd.Stderr = errOut, errOut
 		return cmd.Run()
-	}}
-	result, err := syncer.Run(context.Background())
+	}}, nil
+}
+
+func importKey(config run.Config, secret, domain, file string, out, errOut io.Writer) error {
+	s, err := syncer(config, secret, errOut)
+	if err != nil {
+		return err
+	}
+	if err := s.ImportKey(context.Background(), domain, file); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "DKIM key installed for", domain)
+	return nil
+}
+
+func synchronize(config run.Config, secret string, dry bool, out, errOut io.Writer) error {
+	s, err := syncer(config, secret, errOut)
+	if err != nil {
+		return err
+	}
+	s.DryRun = dry
+	result, err := s.Run(context.Background())
+	for _, line := range result.DKIM {
+		fmt.Fprintln(out, "DKIM", line)
+	}
 	switch {
 	case err != nil:
 		return err

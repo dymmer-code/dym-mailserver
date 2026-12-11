@@ -16,6 +16,19 @@ type source struct {
 	domains []string
 	ids     map[string][]dymmer.Identity
 	fail    map[string]error
+	records map[string][]dymmer.Record
+	noDNS   map[string]error
+}
+
+func (s *source) Records(_ context.Context, zone, _, _ string) ([]dymmer.Record, error) {
+	return s.records[zone], s.noDNS[zone]
+}
+
+func (s *source) CreateTXT(_ context.Context, zone, _, value string, _ int) error {
+	var record dymmer.Record
+	record.Content.Value = value
+	s.records[zone] = append(s.records[zone], record)
+	return nil
 }
 
 func (s *source) Domains(context.Context) ([]string, error) { return s.domains, s.fail[""] }
@@ -43,6 +56,8 @@ func newHost(t *testing.T, variant string) *host {
 	config.MapsDir = filepath.Join(root, "postfix")
 	config.StateDir = filepath.Join(root, "state")
 	config.PauseFile = filepath.Join(root, "paused")
+	config.DKIMDir = filepath.Join(root, "dkim")
+	config.DKIMUID, config.DKIMGID = -1, -1
 	for _, dir := range []string{filepath.Dir(config.UsersFile), config.MapsDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -52,6 +67,8 @@ func newHost(t *testing.T, variant string) *host {
 		domains: []string{"one.test"},
 		ids:     map[string][]dymmer.Identity{"one.test": {{Username: "ann", Enabled: true, PasswordHash: "h1"}}},
 		fail:    map[string]error{},
+		records: map[string][]dymmer.Record{},
+		noDNS:   map[string]error{},
 	}}
 }
 
@@ -208,8 +225,8 @@ func TestJailsCompilesAndReloads(t *testing.T) {
 		}
 	}
 	h.commands = nil
-	if _, err := h.run(false); err != nil || len(h.commands) != 1 {
-		t.Fatalf("with nothing new only the command after runs: %v %v", h.commands, err)
+	if _, err := h.run(false); err != nil || strings.Contains(strings.Join(h.commands, "\n"), "postfix") {
+		t.Fatalf("with nothing new Postfix is left alone: %v %v", h.commands, err)
 	}
 }
 
@@ -265,5 +282,78 @@ func TestConfig(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "none"), ""); err == nil {
 		t.Fatal("no variant was accepted")
+	}
+}
+
+func TestEveryDomainGetsItsKeyAndRecord(t *testing.T) {
+	h := newHost(t, "docker")
+	result, err := h.run(false)
+	if err != nil || len(result.DKIM) != 1 || !strings.HasPrefix(result.DKIM[0], "one.test: ") {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if h.read(filepath.Join(h.config.DKIMDir, "one.test.mail.key")) == "" || len(h.source.records["one.test"]) != 1 {
+		t.Fatal("no key or no record")
+	}
+	if result, err = h.run(false); err != nil || len(result.DKIM) != 0 {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestAKeyThatFailsDoesNotStopTheRest(t *testing.T) {
+	h := newHost(t, "docker")
+	h.source.domains = []string{"one.test", "two.test"}
+	h.source.noDNS["one.test"] = errors.New("down")
+	_, err := h.run(false)
+	if err == nil || !strings.Contains(err.Error(), "one.test") {
+		t.Fatal(err)
+	}
+	if h.users() == "" || len(h.source.records["two.test"]) != 1 {
+		t.Fatal("the other work was not done")
+	}
+	status, _ := ReadStatus(h.config.StateDir)
+	if status.OK || status.LastSuccess != "" {
+		t.Fatalf("%+v", status)
+	}
+}
+
+func TestMaintenanceWhileReadingRecordsStopsEverything(t *testing.T) {
+	h := newHost(t, "docker")
+	h.source.noDNS["one.test"] = dymmer.ErrMaintenance
+	result, err := h.run(false)
+	if err != nil || result.Skipped == "" || h.users() != "" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestJailsGivesTheKeyToTheSigner(t *testing.T) {
+	h := newHost(t, "jails")
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	want := "bastille cmd rspamd chown rspamd:rspamd /var/lib/rspamd/dkim/one.test.mail.key"
+	if !strings.Contains(strings.Join(h.commands, "\n"), want) {
+		t.Fatal(h.commands)
+	}
+}
+
+func TestImportOnlyForADomainOfThisServer(t *testing.T) {
+	h := newHost(t, "docker")
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(h.config.DKIMDir, "one.test.mail.key")
+	original := filepath.Join(t.TempDir(), "original")
+	os.WriteFile(original, []byte(h.read(key)), 0o600)
+	os.Rename(key, key+".away")
+
+	syncer := Syncer{Config: h.config, Source: h.source}
+	if err := syncer.ImportKey(context.Background(), "other.test", original); err == nil {
+		t.Fatal("a domain that is not of this server was accepted")
+	}
+	if err := syncer.ImportKey(context.Background(), "one.test", original); err != nil {
+		t.Fatal(err)
+	}
+	if h.read(key) != h.read(original) {
+		t.Fatal("not installed")
 	}
 }

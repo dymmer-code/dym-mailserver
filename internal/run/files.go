@@ -57,6 +57,16 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// owned says whether a file already has these owner and group; -1 stands for any.
+func owned(path string, uid, gid int) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && (uid < 0 || int(stat.Uid) == uid) && (gid < 0 || int(stat.Gid) == gid)
+}
+
 // lock says whether this run is the only one; the lock goes away with the process.
 func lock(dir string) (unlock func(), ok bool, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {

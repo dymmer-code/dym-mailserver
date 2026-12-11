@@ -1,7 +1,8 @@
 # dym mailserver
 
 The plugin of [`dym`](https://github.com/dymmer-code/dym) for the mail server of a host that takes its domains and
-addresses from [Dymmer](https://dymmer.com). Today it keeps the users of Dovecot and the maps of Postfix up to date.
+addresses from [Dymmer](https://dymmer.com). Today it keeps DKIM, the users of Dovecot
+and the maps of Postfix up to date.
 
 ## Install
 
@@ -13,6 +14,7 @@ dym plugin install dym-mailserver_0.1.0_linux_amd64.tar.gz
 dym mailserver sync --dry-run
 dym mailserver sync
 dym mailserver status      # exit code 1 if the last run failed
+dym mailserver import-dkim-key example.com original.key
 ```
 
 ## Configuration
@@ -28,6 +30,11 @@ jail: postfix             # jails only
 jail_maps_dir: /usr/local/etc/postfix
 pause_file: /var/db/mail-sync-paused
 state_dir: /var/db/dym-mailserver
+dkim_dir: /usr/local/bastille/jails/rspamd/root/var/lib/rspamd/dkim
+rspamd_jail: rspamd       # jails only, with jail_dkim_dir and dkim_owner
+jail_dkim_dir: /var/lib/rspamd/dkim
+dkim_owner: rspamd:rspamd
+                          # docker has dkim_uid and dkim_gid instead (11333; -1 leaves the owner)
 after:                    # commands run after each complete run
   - [/usr/local/sbin/something-else]
 ```
@@ -41,9 +48,15 @@ after:                    # commands run after each complete run
 
 It runs once and ends; schedule it with cron or a loop of the container.
 
+## DKIM
+
+Each domain gets an RSA key of 2048 bits, selector `mail`, and its TXT record in Dymmer. A published key is never
+replaced: with a record and no private key, or with another one, nothing is touched and the run fails for that domain
+only. `import-dkim-key` installs the original key when its record already exists and matches it.
+
 ## What it guarantees
 
-- If one domain cannot be read or has a value that is not acceptable, nothing is published.
+- If the identities of one domain cannot be read or have a value that is not acceptable, none are published.
 - An empty list of domains, or maintenance in Dymmer, changes nothing.
 - A users file with users is never replaced by an empty one.
 - Files are replaced atomically and keep their mode and owner.

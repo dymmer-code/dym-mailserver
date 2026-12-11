@@ -8,15 +8,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/dymmer-code/dym-mailserver/internal/dkim"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/maps"
 )
 
-// Source is where domains and identities come from.
+// Source is where domains, identities and records are.
 type Source interface {
+	dkim.DNS
 	Domains(context.Context) ([]string, error)
 	Identities(context.Context, string) ([]dymmer.Identity, error)
 }
@@ -34,6 +37,8 @@ type Result struct {
 	Domains int
 	Users   int
 	Changed []string
+	// DKIM says what was done for each domain that needed something.
+	DKIM []string
 }
 
 // Status is what is kept of the last run.
@@ -84,6 +89,73 @@ func (s Syncer) pass(ctx context.Context) (Result, error) {
 		return Result{Skipped: "no domains assigned to this server: nothing is changed"}, nil
 	}
 
+	// A domain whose key fails does not stop the others, nor the identities.
+	signed, failedKeys := s.keys(ctx, domains)
+	if errors.Is(failedKeys, dymmer.ErrMaintenance) {
+		return Result{Skipped: failedKeys.Error()}, nil
+	}
+	result, err := s.identities(ctx, domains)
+	result.DKIM = signed
+	return result, errors.Join(failedKeys, err)
+}
+
+func (s Syncer) dkimKeys() dkim.Keys {
+	return dkim.Keys{DNS: s.Source, Dir: s.Config.DKIMDir, Own: s.own, DryRun: s.DryRun}
+}
+
+func (s Syncer) keys(ctx context.Context, domains []string) (done []string, failed error) {
+	keys := s.dkimKeys()
+	var failures []error
+	for _, domain := range domains {
+		did, err := keys.Reconcile(ctx, domain)
+		if errors.Is(err, dymmer.ErrMaintenance) {
+			return done, dymmer.ErrMaintenance
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("DKIM of %s: %w", domain, err))
+		} else if did != "" {
+			done = append(done, domain+": "+did)
+		}
+	}
+	return done, errors.Join(failures...)
+}
+
+// own gives a key to whoever signs: by number in the volume of a container, by name inside a jail.
+func (s Syncer) own(file string) error {
+	if s.Config.Variant == "jails" {
+		if s.Config.DKIMOwner == "" {
+			return nil
+		}
+		inside := s.Config.JailDKIMDir + "/" + filepath.Base(file)
+		return s.Exec("bastille", "cmd", s.Config.RspamdJail, "chown", s.Config.DKIMOwner, inside)
+	}
+	if owned(file, s.Config.DKIMUID, s.Config.DKIMGID) {
+		return nil
+	}
+	return os.Chown(file, s.Config.DKIMUID, s.Config.DKIMGID)
+}
+
+// ImportKey installs the original DKIM key of a domain of this server, under the same lock as a run.
+func (s Syncer) ImportKey(ctx context.Context, domain, source string) error {
+	unlock, ok, err := lock(s.Config.StateDir)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("a run is in progress: try again")
+	}
+	defer unlock()
+	domains, err := s.Source.Domains(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(domains, domain) {
+		return fmt.Errorf("%s is not a domain of this server", domain)
+	}
+	return s.dkimKeys().Import(ctx, domain, source)
+}
+
+func (s Syncer) identities(ctx context.Context, domains []string) (Result, error) {
 	identities := map[string][]dymmer.Identity{}
 	for _, domain := range domains {
 		list, err := s.Source.Identities(ctx, domain)

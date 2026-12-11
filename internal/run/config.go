@@ -19,6 +19,15 @@ type Config struct {
 	// Jail and JailMapsDir are only of `jails`: the jail of Postfix and MapsDir as seen from inside it.
 	Jail        string `yaml:"jail"`
 	JailMapsDir string `yaml:"jail_maps_dir"`
+	// DKIMDir is where the signer reads `<domain>.mail.key`.
+	DKIMDir string `yaml:"dkim_dir"`
+	// DKIMUID and DKIMGID are of `docker`: who owns the keys, -1 to leave them.
+	DKIMUID int `yaml:"dkim_uid"`
+	DKIMGID int `yaml:"dkim_gid"`
+	// RspamdJail, JailDKIMDir and DKIMOwner are of `jails`: the owner is a name inside the jail of Rspamd.
+	RspamdJail  string `yaml:"rspamd_jail"`
+	JailDKIMDir string `yaml:"jail_dkim_dir"`
+	DKIMOwner   string `yaml:"dkim_owner"`
 	PauseFile   string `yaml:"pause_file"`
 	StateDir    string `yaml:"state_dir"`
 	// After are commands run after each complete run, for what is particular to one installation.
@@ -32,6 +41,8 @@ func Defaults(variant string) (Config, error) {
 	case "docker":
 		config.UsersFile = "/dovecot-users/users"
 		config.MapsDir = "/etc/postfix/dynamic"
+		config.DKIMDir = "/var/lib/rspamd/dkim"
+		config.DKIMUID, config.DKIMGID = 11333, 11333
 		config.PauseFile = "/run/sync/paused"
 		config.StateDir = "/run/sync/dym-mailserver"
 	case "jails":
@@ -40,6 +51,11 @@ func Defaults(variant string) (Config, error) {
 		config.MapsDir = jails + "/postfix/root/usr/local/etc/postfix"
 		config.Jail = "postfix"
 		config.JailMapsDir = "/usr/local/etc/postfix"
+		config.DKIMDir = jails + "/rspamd/root/var/lib/rspamd/dkim"
+		config.DKIMUID, config.DKIMGID = -1, -1
+		config.RspamdJail = "rspamd"
+		config.JailDKIMDir = "/var/lib/rspamd/dkim"
+		config.DKIMOwner = "rspamd:rspamd"
 		config.PauseFile = "/var/db/mail-sync-paused"
 		config.StateDir = "/var/db/dym-mailserver"
 	default:

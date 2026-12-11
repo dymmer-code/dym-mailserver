@@ -2,6 +2,7 @@
 package dymmer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -18,6 +20,8 @@ import (
 var ErrMaintenance = errors.New("this mail server is in maintenance in Dymmer")
 
 const maxAnswer = 32 << 20
+
+var reason = regexp.MustCompile(`^[a-z_]{1,40}$`)
 
 type Client struct {
 	base, secret, agent string
@@ -94,24 +98,75 @@ func (c *Client) Identities(ctx context.Context, domain string) ([]Identity, err
 	return *answer.Identities, nil
 }
 
+// Record is a DNS record of a zone assigned to this server.
+type Record struct {
+	ID      string `json:"id"`
+	Content struct {
+		Value string `json:"value"`
+	} `json:"content"`
+}
+
+// Records are the ones of a host and a type in a zone. No answer is an error, never "there is none".
+func (c *Client) Records(ctx context.Context, zone, host, kind string) ([]Record, error) {
+	var answer struct {
+		Status  string    `json:"status"`
+		Records *[]Record `json:"records"`
+	}
+	query := url.Values{"host": {host}, "type": {kind}}
+	if err := c.get(ctx, "/internal/v1/mail_servers/zones/"+url.PathEscape(zone)+"/records?"+query.Encode(), &answer); err != nil {
+		return nil, err
+	}
+	if answer.Status != "ok" || answer.Records == nil {
+		return nil, fmt.Errorf("Dymmer did not answer the records of %s as expected", zone)
+	}
+	return *answer.Records, nil
+}
+
+// CreateTXT publishes a record. Dymmer decides what a mail server may write and never replaces a DKIM key.
+func (c *Client) CreateTXT(ctx context.Context, zone, host, value string, ttl int) error {
+	body, err := json.Marshal(map[string]any{"record": map[string]any{
+		"type": "TXT", "host": host, "time_to_live": ttl, "content": map[string]string{"value": value},
+	}})
+	if err != nil {
+		return err
+	}
+	var answer struct {
+		Status string `json:"status"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/internal/v1/mail_servers/zones/"+url.PathEscape(zone)+"/records", body, &answer); err != nil {
+		return err
+	}
+	if answer.Status != "ok" {
+		return fmt.Errorf("Dymmer did not confirm the record of %s", zone)
+	}
+	return nil
+}
+
 // get never puts the body of an answer in an error: it may hold password hashes.
 func (c *Client) get(ctx context.Context, path string, into any) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	return c.do(ctx, http.MethodGet, path, nil, into)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, send []byte, into any) error {
+	request, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(send))
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Authorization", "Bearer "+c.secret)
 	request.Header.Set("User-Agent", c.agent)
 	request.Header.Set("Accept", "application/json")
+	if send != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	response, err := c.http.Do(request)
 	if err != nil {
 		return fmt.Errorf("Dymmer could not be reached: %w", err)
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
-	case http.StatusOK:
+	case http.StatusOK, http.StatusCreated:
 	case http.StatusConflict:
-		return ErrMaintenance
+		return conflict(response.Body, path)
 	default:
 		return fmt.Errorf("Dymmer answered %d to %s", response.StatusCode, path)
 	}
@@ -123,4 +178,16 @@ func (c *Client) get(ctx context.Context, path string, into any) error {
 		return fmt.Errorf("the answer to %s is not what was expected", path)
 	}
 	return nil
+}
+
+// A conflict is maintenance unless Dymmer names another reason; only a word of its own is repeated.
+func conflict(body io.Reader, path string) error {
+	var answer struct {
+		Reason string `json:"reason"`
+	}
+	content, _ := io.ReadAll(io.LimitReader(body, 4096))
+	if json.Unmarshal(content, &answer) != nil || !reason.MatchString(answer.Reason) || answer.Reason == "maintenance" {
+		return ErrMaintenance
+	}
+	return fmt.Errorf("Dymmer refused %s: %s", path, answer.Reason)
 }

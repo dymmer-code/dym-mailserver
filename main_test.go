@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,9 +13,31 @@ import (
 )
 
 func TestCommands(t *testing.T) {
+	published := ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/v1/mail_servers/domains" {
 			w.Write([]byte(`{"status":"ok","domains":["one.test"]}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/records") {
+			if r.Method == http.MethodPost {
+				body, _ := io.ReadAll(r.Body)
+				var sent struct {
+					Record struct {
+						Content struct{ Value string }
+					}
+				}
+				json.Unmarshal(body, &sent)
+				published = sent.Record.Content.Value
+				w.WriteHeader(201)
+				w.Write([]byte(`{"status":"ok","id":"r"}`))
+				return
+			}
+			records := []map[string]any{}
+			if published != "" {
+				records = append(records, map[string]any{"id": "r", "content": map[string]string{"value": published}})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"status": "ok", "records": records})
 			return
 		}
 		w.Write([]byte(`{"status":"ok","identities":[{"username":"ann","enabled":true,"password_hash":"SECRETHASH"}]}`))
@@ -22,7 +46,7 @@ func TestCommands(t *testing.T) {
 	root := t.TempDir()
 	config := filepath.Join(root, "mailserver.yaml")
 	os.WriteFile(config, []byte("variant: docker\napi_url: "+server.URL+"\nusers_file: "+root+"/users\nmaps_dir: "+root+
-		"\nstate_dir: "+root+"/state\npause_file: "+root+"/paused\n"), 0o600)
+		"\ndkim_dir: "+root+"/dkim\ndkim_uid: -1\ndkim_gid: -1\nstate_dir: "+root+"/state\npause_file: "+root+"/paused\n"), 0o600)
 	env := map[string]string{"DYMMER_TOKEN": "s3cret", "DYM_MAILSERVER_CONFIG": config}
 
 	do := func(args ...string) (int, string) {
@@ -44,6 +68,15 @@ func TestCommands(t *testing.T) {
 		t.Fatal("a dry run wrote")
 	}
 	if code, out := do("sync"); code != 0 || !strings.Contains(out, "1 domains, 1 users") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if published == "" {
+		t.Fatal("no DKIM record was published")
+	}
+	if code, _ := do("import-dkim-key", "one.test"); code != 2 {
+		t.Fatal("a missing argument was accepted")
+	}
+	if code, out := do("import-dkim-key", "one.test", root+"/dkim/one.test.mail.key"); code != 0 {
 		t.Fatalf("%d %s", code, out)
 	}
 	if code, out := do("status"); code != 0 || !strings.Contains(out, "last complete run") {
