@@ -1,0 +1,59 @@
+# dym mailserver
+
+The plugin of [`dym`](https://github.com/dymmer-code/dym) for the mail server of a host that takes its domains and
+addresses from [Dymmer](https://dymmer.com). Today it keeps the users of Dovecot and the maps of Postfix up to date.
+
+## Install
+
+It needs a `dym` with plugins, and the host registered as a mail server (`dym host mail register`), which leaves the
+secret of the profile where `dym` finds it.
+
+```sh
+dym plugin install dym-mailserver_0.1.0_linux_amd64.tar.gz
+dym mailserver sync --dry-run
+dym mailserver sync
+dym mailserver status      # exit code 1 if the last run failed
+```
+
+## Configuration
+
+`/usr/local/etc/dym/mailserver.yaml` (or `--config`, or `DYM_MAILSERVER_CONFIG`). Only `variant` is required; a
+variable `DYM_MAILSERVER_VARIANT` is enough when there is no file.
+
+```yaml
+variant: jails            # or docker
+users_file: /usr/local/bastille/jails/dovecot/root/usr/local/etc/dovecot/users
+maps_dir: /usr/local/bastille/jails/postfix/root/usr/local/etc/postfix
+jail: postfix             # jails only
+jail_maps_dir: /usr/local/etc/postfix
+pause_file: /var/db/mail-sync-paused
+state_dir: /var/db/dym-mailserver
+after:                    # commands run after each complete run
+  - [/usr/local/sbin/something-else]
+```
+
+| | `docker` | `jails` |
+|---|---|---|
+| Runs | inside a container that shares the volumes with Postfix and Dovecot | on the FreeBSD host |
+| Applies | touches `maps_dir/.generation`; the containers compile and reload | `postmap` and reload with `bastille` |
+| `users_file` | `/dovecot-users/users` | in the jail of Dovecot |
+| `maps_dir` | `/etc/postfix/dynamic` | in the jail of Postfix |
+
+It runs once and ends; schedule it with cron or a loop of the container.
+
+## What it guarantees
+
+- If one domain cannot be read or has a value that is not acceptable, nothing is published.
+- An empty list of domains, or maintenance in Dymmer, changes nothing.
+- A users file with users is never replaced by an empty one.
+- Files are replaced atomically and keep their mode and owner.
+- While `pause_file` exists nothing is done; only one run at a time.
+- If applying fails, the next run does it again.
+- Password hashes and the secret are never printed.
+
+## Develop
+
+```sh
+make test
+make package
+```

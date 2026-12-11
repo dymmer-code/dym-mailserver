@@ -1,0 +1,269 @@
+package run
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
+	"github.com/dymmer-code/dym-mailserver/internal/maps"
+)
+
+type source struct {
+	domains []string
+	ids     map[string][]dymmer.Identity
+	fail    map[string]error
+}
+
+func (s *source) Domains(context.Context) ([]string, error) { return s.domains, s.fail[""] }
+
+func (s *source) Identities(_ context.Context, d string) ([]dymmer.Identity, error) {
+	return s.ids[d], s.fail[d]
+}
+
+type host struct {
+	t        *testing.T
+	source   *source
+	config   Config
+	commands []string
+	failing  string
+}
+
+func newHost(t *testing.T, variant string) *host {
+	t.Helper()
+	root := t.TempDir()
+	config, err := Defaults(variant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.UsersFile = filepath.Join(root, "dovecot", "users")
+	config.MapsDir = filepath.Join(root, "postfix")
+	config.StateDir = filepath.Join(root, "state")
+	config.PauseFile = filepath.Join(root, "paused")
+	for _, dir := range []string{filepath.Dir(config.UsersFile), config.MapsDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &host{t: t, config: config, source: &source{
+		domains: []string{"one.test"},
+		ids:     map[string][]dymmer.Identity{"one.test": {{Username: "ann", Enabled: true, PasswordHash: "h1"}}},
+		fail:    map[string]error{},
+	}}
+}
+
+func (h *host) run(dry bool) (Result, error) {
+	syncer := Syncer{Config: h.config, Source: h.source, DryRun: dry, Exec: func(name string, args ...string) error {
+		command := strings.Join(append([]string{name}, args...), " ")
+		h.commands = append(h.commands, command)
+		if h.failing != "" && strings.Contains(command, h.failing) {
+			return errors.New("it failed")
+		}
+		// postmap leaves the compiled file.
+		if i := strings.Index(command, "hash:"); i >= 0 {
+			compiled := filepath.Join(h.config.MapsDir, filepath.Base(command[i+5:])+".db")
+			return os.WriteFile(compiled, nil, 0o644)
+		}
+		return nil
+	}}
+	return syncer.Run(context.Background())
+}
+
+func (h *host) read(path string) string {
+	content, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		h.t.Fatal(err)
+	}
+	return string(content)
+}
+
+func (h *host) users() string { return h.read(h.config.UsersFile) }
+
+func (h *host) mapFile(name string) string { return h.read(filepath.Join(h.config.MapsDir, name)) }
+
+func TestDockerPublishesAndTouchesTheMarker(t *testing.T) {
+	h := newHost(t, "docker")
+	result, err := h.run(false)
+	if err != nil || result.Domains != 1 || result.Users != 1 || len(result.Changed) != 5 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if !strings.Contains(h.users(), "ann@one.test:h1::::/nonexistent::") || h.mapFile(maps.MailboxDomains) != "one.test\tOK\n" {
+		t.Fatal("files not written")
+	}
+	marker := filepath.Join(h.config.MapsDir, ".generation")
+	before, err := os.Stat(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = h.run(false)
+	after, _ := os.Stat(marker)
+	if err != nil || len(result.Changed) != 0 || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("a run with nothing new changed something: %+v %v", result, err)
+	}
+}
+
+func TestOneDomainThatFailsPublishesNothing(t *testing.T) {
+	h := newHost(t, "docker")
+	h.source.domains = []string{"one.test", "two.test"}
+	h.source.fail["two.test"] = errors.New("down")
+	if _, err := h.run(false); err == nil {
+		t.Fatal("no error")
+	}
+	if h.users() != "" || h.mapFile(maps.MailboxDomains) != "" {
+		t.Fatal("something was published")
+	}
+}
+
+func TestNoDomainsAndMaintenanceLeaveEverything(t *testing.T) {
+	h := newHost(t, "docker")
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	before := h.users()
+	for _, change := range []func(){
+		func() { h.source.domains = nil },
+		func() { h.source.fail[""] = dymmer.ErrMaintenance },
+	} {
+		change()
+		result, err := h.run(false)
+		if err != nil || result.Skipped == "" || h.users() != before {
+			t.Fatalf("%+v %v", result, err)
+		}
+	}
+}
+
+func TestAUsersFileWithUsersIsNeverEmptied(t *testing.T) {
+	h := newHost(t, "docker")
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	before := h.users()
+	h.source.ids["one.test"] = nil
+	if _, err := h.run(false); err == nil || h.users() != before {
+		t.Fatalf("emptied: %v", err)
+	}
+}
+
+func TestANewServerWithNoIdentitiesPublishesItsDomains(t *testing.T) {
+	h := newHost(t, "docker")
+	h.source.ids["one.test"] = nil
+	if _, err := h.run(false); err != nil || h.mapFile(maps.MailboxDomains) != "one.test\tOK\n" {
+		t.Fatal(err)
+	}
+}
+
+func TestKeepsThePermissionsOfWhatItReplaces(t *testing.T) {
+	h := newHost(t, "docker")
+	if err := os.WriteFile(h.config.UsersFile, []byte(maps.UsersHeader), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(h.config.UsersFile, 0o640)
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(h.config.UsersFile)
+	if info.Mode().Perm() != 0o640 {
+		t.Fatalf("mode %v", info.Mode())
+	}
+	info, _ = os.Stat(filepath.Join(h.config.MapsDir, maps.AliasMaps))
+	if info.Mode().Perm() != 0o644 {
+		t.Fatalf("new file mode %v", info.Mode())
+	}
+}
+
+func TestPauseAndDryRunWriteNothing(t *testing.T) {
+	h := newHost(t, "jails")
+	os.WriteFile(h.config.PauseFile, nil, 0o600)
+	result, err := h.run(false)
+	if err != nil || result.Skipped == "" || h.users() != "" {
+		t.Fatalf("%+v %v", result, err)
+	}
+	os.Remove(h.config.PauseFile)
+	result, err = h.run(true)
+	if err != nil || len(result.Changed) != 5 || h.users() != "" || len(h.commands) != 0 {
+		t.Fatalf("%+v %v %v", result, err, h.commands)
+	}
+	if _, err := ReadStatus(h.config.StateDir); err == nil {
+		t.Fatal("a dry run was recorded")
+	}
+}
+
+func TestJailsCompilesAndReloads(t *testing.T) {
+	h := newHost(t, "jails")
+	h.config.After = [][]string{{"/usr/local/sbin/after.sh", "x"}}
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(h.commands, "\n")
+	for _, want := range []string{
+		"bastille cmd postfix postmap hash:/usr/local/etc/postfix/virtual_alias_maps",
+		"bastille service postfix postfix reload",
+		"/usr/local/sbin/after.sh x",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in\n%s", want, all)
+		}
+	}
+	h.commands = nil
+	if _, err := h.run(false); err != nil || len(h.commands) != 1 {
+		t.Fatalf("with nothing new only the command after runs: %v %v", h.commands, err)
+	}
+}
+
+func TestWhatFailedToApplyIsTriedAgain(t *testing.T) {
+	h := newHost(t, "jails")
+	h.failing = "reload"
+	if _, err := h.run(false); err == nil {
+		t.Fatal("no error")
+	}
+	status, err := ReadStatus(h.config.StateDir)
+	if err != nil || status.OK || status.LastSuccess != "" {
+		t.Fatalf("%+v %v", status, err)
+	}
+	h.failing, h.commands = "", nil
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(h.commands, "\n"), "postfix reload") {
+		t.Fatalf("not retried: %v", h.commands)
+	}
+	status, err = ReadStatus(h.config.StateDir)
+	if err != nil || !status.OK || status.LastSuccess == "" {
+		t.Fatalf("%+v %v", status, err)
+	}
+}
+
+func TestOnlyOneRunsAtATime(t *testing.T) {
+	h := newHost(t, "docker")
+	unlock, ok, err := lock(h.config.StateDir)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	defer unlock()
+	result, err := h.run(false)
+	if err != nil || result.Skipped == "" || h.users() != "" {
+		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailserver.yaml")
+	os.WriteFile(path, []byte("variant: jails\nusers_file: /x/users\nafter: [[/bin/true]]\n"), 0o600)
+	config, err := Load(path, "")
+	if err != nil || config.UsersFile != "/x/users" || config.Jail != "postfix" || len(config.After) != 1 {
+		t.Fatalf("%+v %v", config, err)
+	}
+	os.WriteFile(path, []byte("variant: jails\nuser_file: /x\n"), 0o600)
+	if _, err := Load(path, ""); err == nil {
+		t.Fatal("a misspelled key was accepted")
+	}
+	if config, err = Load(filepath.Join(t.TempDir(), "none"), "docker"); err != nil || config.MapsDir != "/etc/postfix/dynamic" {
+		t.Fatalf("%+v %v", config, err)
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "none"), ""); err == nil {
+		t.Fatal("no variant was accepted")
+	}
+}
