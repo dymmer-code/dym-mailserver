@@ -140,6 +140,29 @@ Dymmer fails or is in maintenance.
 The DKIM verification in `internal/dkimverify` is copied from
 [go-msgauth](https://github.com/emersion/go-msgauth) (MIT).
 
+## Newsletter delivery
+
+Only on the server that sends the newsletters of Dymmer, and only with this section (`{}` takes the defaults):
+
+```yaml
+newsletters:
+  # mailbox: bounces@example.com   # receives the bounces that come back later to bounce+<token>@domain
+  # cdr: [/usr/local/sbin/mail-cdr]  # program of the SMTP record: `export --after N --limit M` and `status`
+  # max: 200            # newest messages of the mailbox read in a run
+  # since_days: 14
+```
+
+```sh
+dym mailserver newsletters --dry-run
+dym mailserver newsletters
+```
+
+It tells Dymmer what happened to every message whose envelope sender is `bounce+<token>@domain`: each attempt of
+the SMTP record and, with a mailbox, the failures (RFC 3464) that other servers send back later. Dymmer checks that
+the token, the recipient and the domain belong together. The mailbox is never changed. The place reached in the record
+and the messages read are only kept once Dymmer has answered, so a failure is retried. For the later bounces, Postfix
+has to deliver `bounce+<32 hex>@any-domain` to that mailbox, which is its own configuration.
+
 ## What it guarantees
 
 - If the identities of one domain cannot be read or have a value that is not acceptable, none are published.

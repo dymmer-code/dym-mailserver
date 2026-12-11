@@ -11,6 +11,7 @@ import (
 	"github.com/dymmer-code/dym-mailserver/internal/dmarc"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/mailbox"
+	"github.com/dymmer-code/dym-mailserver/internal/newsletters"
 )
 
 // Retention is what expires: only with Apply.
@@ -62,14 +63,41 @@ func (d *DMARC) complete() error {
 	return nil
 }
 
+// Newsletters is how to tell Dymmer what happened to its newsletters.
+type Newsletters struct {
+	// Mailbox receives the bounces that come back later to `bounce+<token>@domain`; empty: none are read.
+	Mailbox string `yaml:"mailbox"`
+	// CDR is the program that gives the SMTP record: it answers `export --after N --limit M` and `status`.
+	CDR       []string `yaml:"cdr"`
+	Max       int      `yaml:"max"`
+	SinceDays int      `yaml:"since_days"`
+}
+
+func (n *Newsletters) complete() error {
+	if n.Mailbox != "" && !strings.Contains(n.Mailbox, "@") {
+		return errors.New("the mailbox of the newsletters has to be an address")
+	}
+	if len(n.CDR) == 0 {
+		n.CDR = []string{"/usr/local/sbin/mail-cdr"}
+	}
+	if n.Max <= 0 {
+		n.Max = 200
+	}
+	if n.SinceDays <= 0 {
+		n.SinceDays = 14
+	}
+	return nil
+}
+
 // Names are the runs whose status is kept.
-var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc"}
+var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters"}
 
 // MailboxAPI is what these runs need of Dymmer.
 type MailboxAPI interface {
 	mailbox.UsageAPI
 	mailbox.StorageAPI
 	dmarc.API
+	newsletters.API
 }
 
 // Tasks are the runs on the mailboxes, each one with its own lock and status: they have their own pace.
@@ -158,6 +186,34 @@ func (t Tasks) DMARC(ctx context.Context) (string, error) {
 			return fmt.Sprintf("dry run: %d messages, %d reports to deposit, %d verified", result.Messages, result.Reports, result.Verified), false, err
 		}
 		return fmt.Sprintf("%d messages read, %d reports deposited (%d verified)", result.Messages, result.Reports, result.Verified), true, err
+	})
+}
+
+// Newsletters deposits what happened to the messages of the newsletters, or says how many it would.
+func (t Tasks) Newsletters(ctx context.Context) (string, error) {
+	return t.do(ctx, "newsletters", func(ctx context.Context) (string, bool, error) {
+		section := t.Config.Newsletters
+		if section == nil {
+			return "", false, errors.New("newsletters needs the newsletters section of the configuration")
+		}
+		var doveadm mailbox.Doveadm
+		if section.Mailbox != "" {
+			var err error
+			if doveadm, err = t.doveadm(); err != nil {
+				return "", false, err
+			}
+		}
+		cdr := newsletters.CommandCDR{Run: func(args ...string) ([]byte, error) {
+			return t.Output(section.CDR[0], append(section.CDR[1:len(section.CDR):len(section.CDR)], args...)...)
+		}}
+		result, err := newsletters.Depositor{API: t.API, CDR: cdr, Doveadm: doveadm, Mailbox: section.Mailbox,
+			Max: section.Max, SinceDays: section.SinceDays, StateFile: filepath.Join(t.Config.StateDir, "newsletter-events.json"),
+			DryRun: t.DryRun, Log: t.Log, Now: time.Now,
+		}.Run(ctx)
+		if t.DryRun {
+			return fmt.Sprintf("dry run: %d attempts and %d bounces to deposit", result.Attempts, result.Bounces), false, err
+		}
+		return fmt.Sprintf("%d attempts and %d bounces deposited", result.Attempts, result.Bounces), true, err
 	})
 }
 

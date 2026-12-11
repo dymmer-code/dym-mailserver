@@ -11,7 +11,10 @@ import (
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 )
 
-type boxes struct{ confirmed int }
+type boxes struct {
+	confirmed int
+	events    []dymmer.NewsletterEvent
+}
 
 func (*boxes) Mailboxes(context.Context) ([]string, error) { return []string{"ann@one.test"}, nil }
 
@@ -20,6 +23,11 @@ func (*boxes) ReportUsage(context.Context, time.Time, []dymmer.Usage) error { re
 func (*boxes) Storages(context.Context) (time.Time, []dymmer.Storage, error) {
 	now := time.Now()
 	return now, []dymmer.Storage{{ID: "x", Domain: "one.test", Key: "old", PurgeAfter: now.Add(-time.Hour)}}, nil
+}
+
+func (b *boxes) DepositNewsletterEvents(_ context.Context, events []dymmer.NewsletterEvent) error {
+	b.events = append(b.events, events...)
+	return nil
 }
 
 func (b *boxes) Purged(context.Context, []string) error { b.confirmed++; return nil }
@@ -167,5 +175,48 @@ func TestDMARCWithoutAMailboxIsRefused(t *testing.T) {
 	os.WriteFile(file, []byte("variant: jails\ndmarc: {}\n"), 0o600)
 	if _, err := Load(file, ""); err == nil {
 		t.Fatal("no mailbox was accepted")
+	}
+}
+
+func TestNewslettersNeedTheirSectionAndHaveDefaults(t *testing.T) {
+	task, _, _ := tasks(t, "")
+	if _, err := task.Newsletters(context.Background()); err == nil {
+		t.Fatal("no section was accepted")
+	}
+	task, _, _ = tasks(t, "newsletters: {}\n")
+	section := task.Config.Newsletters
+	if section.Max != 200 || section.SinceDays != 14 || strings.Join(section.CDR, " ") != "/usr/local/sbin/mail-cdr" || section.Mailbox != "" {
+		t.Fatalf("%+v", section)
+	}
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(file, []byte("variant: jails\nnewsletters: {mailbox: nobody}\n"), 0o600)
+	if _, err := Load(file, ""); err == nil {
+		t.Fatal("a mailbox without @ was accepted")
+	}
+}
+
+func TestNewslettersReadTheRecordThroughItsProgramAndDeposit(t *testing.T) {
+	task, api, commands := tasks(t, "newsletters: {cdr: [/opt/cdr, --db, x]}\n")
+	task.Output = func(name string, args ...string) ([]byte, error) {
+		*commands = append(*commands, name+" "+strings.Join(args, " "))
+		switch args[len(args)-1] {
+		case "status":
+			return []byte(`{"last_seq":1}`), nil
+		}
+		if len(args) > 4 && args[4] == "0" {
+			return []byte(`[{"seq":1,"sender":"bounce+0123456789abcdef0123456789abcdef@shop.test","recipient":"ann@example.com","original_recipient":null,"outcome":"failed","dsn":"5.1.1","response":"no","queue_id":"Q","happened_at":"2026-12-11T10:00:00Z"}]`), nil
+		}
+		return []byte("[]"), nil
+	}
+	message, err := task.Newsletters(context.Background())
+	if err != nil || !strings.Contains(message, "1 attempts") || len(api.events) != 1 {
+		t.Fatal(message, err, api.events)
+	}
+	if (*commands)[0] != "/opt/cdr --db x status" || (*commands)[1] != "/opt/cdr --db x export --after 0 --limit 1000" {
+		t.Fatal(*commands)
+	}
+	status, err := ReadStatus(task.Config.StateDir, "newsletters")
+	if err != nil || !status.OK || status.LastSuccess == "" {
+		t.Fatal(status, err)
 	}
 }
