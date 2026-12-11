@@ -114,3 +114,29 @@ func TestAcceptsEveryAddressDymmerAccepts(t *testing.T) {
 		t.Fatalf("%q %v", files[AliasMaps], err)
 	}
 }
+
+// A name that is empty is the catch-all of the domain: Postfix writes it as `@domain`.
+func TestTheCatchAllOfADomainIsOnlyAnAlias(t *testing.T) {
+	files, err := Render([]string{"one.test"}, map[string][]dymmer.Identity{"one.test": {
+		identity("", forward("info@one.test"), sends("info@one.test")), identity("info", password("h"), mailbox("k")),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files[AliasMaps] != "@one.test\tinfo@one.test\n" || files[SenderMaps] != "@one.test\tinfo@one.test\n" {
+		t.Fatalf("%q %q", files[AliasMaps], files[SenderMaps])
+	}
+	if files[Users] != UsersHeader+"info@one.test:h::::/mail/one.test/k::\n" || files[MailboxMaps] != "info@one.test\tOK\n" {
+		t.Fatalf("the catch-all is a user or a mailbox: %q %q", files[Users], files[MailboxMaps])
+	}
+	for name, id := range map[string]dymmer.Identity{
+		"with a password": identity("", password("h")), "with a mailbox": identity("", mailbox("k")),
+	} {
+		if _, err := Render([]string{"one.test"}, map[string][]dymmer.Identity{"one.test": {id}}); err == nil {
+			t.Errorf("a catch-all %s was accepted", name)
+		}
+	}
+	if _, err := Render([]string{"one.test"}, map[string][]dymmer.Identity{"one.test": {identity("", forward("a@x.test")), identity("", forward("b@x.test"))}}); err == nil {
+		t.Error("two catch-alls were accepted")
+	}
+}

@@ -54,10 +54,15 @@ func Render(domains []string, identities map[string][]dymmer.Identity) (map[stri
 			if !id.Enabled {
 				continue
 			}
-			if !userName.MatchString(id.Username) {
+			// An empty name is the catch-all of the domain, written `@domain`: it can only forward and authorize.
+			catchAll := id.Username == ""
+			if !catchAll && !userName.MatchString(id.Username) {
 				return nil, fmt.Errorf("invalid user name in %s: %q", domain, id.Username)
 			}
 			who := id.Username + "@" + domain
+			if catchAll && (id.PasswordHash != "" || id.Mailbox != nil) {
+				return nil, fmt.Errorf("the catch-all of %s has a password or a mailbox", domain)
+			}
 			if seen[strings.ToLower(who)] {
 				return nil, fmt.Errorf("%s is repeated", who)
 			}
