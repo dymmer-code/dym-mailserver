@@ -32,12 +32,12 @@ func (d *dns) Records(context.Context, string, string, string) (records []dymmer
 	return records, d.err
 }
 
-func (d *dns) CreateTXT(_ context.Context, zone, host, value string, ttl int) error {
+func (d *dns) CreateTXT(_ context.Context, zone, host, value string, ttl int) (string, error) {
 	d.created = append(d.created, zone+" "+host+" "+value)
 	if !d.ignore {
 		d.values = append(d.values, value)
 	}
-	return nil
+	return "id", nil
 }
 
 func keys(t *testing.T, d *dns) Keys {

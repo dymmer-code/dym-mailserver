@@ -16,6 +16,10 @@ type Config struct {
 	APIURL    string `yaml:"api_url"`
 	UsersFile string `yaml:"users_file"`
 	MapsDir   string `yaml:"maps_dir"`
+	// DovecotJail is only of `jails`.
+	DovecotJail string `yaml:"dovecot_jail"`
+	// Certificates are kept only if this is given.
+	Certificates *Certificates `yaml:"certificates"`
 	// Jail and JailMapsDir are only of `jails`: the jail of Postfix and MapsDir as seen from inside it.
 	Jail        string `yaml:"jail"`
 	JailMapsDir string `yaml:"jail_maps_dir"`
@@ -34,6 +38,9 @@ type Config struct {
 	After [][]string `yaml:"after"`
 }
 
+// jails is where the jails of Bastille are.
+const jails = "/usr/local/bastille/jails"
+
 // Defaults are the places of the Compose stack of the `mail` repository and of the Bastille jails.
 func Defaults(variant string) (Config, error) {
 	config := Config{Variant: variant, APIURL: "https://dymmer.com"}
@@ -46,7 +53,6 @@ func Defaults(variant string) (Config, error) {
 		config.PauseFile = "/run/sync/paused"
 		config.StateDir = "/run/sync/dym-mailserver"
 	case "jails":
-		jails := "/usr/local/bastille/jails"
 		config.UsersFile = jails + "/dovecot/root/usr/local/etc/dovecot/users"
 		config.MapsDir = jails + "/postfix/root/usr/local/etc/postfix"
 		config.Jail = "postfix"
@@ -54,6 +60,7 @@ func Defaults(variant string) (Config, error) {
 		config.DKIMDir = jails + "/rspamd/root/var/lib/rspamd/dkim"
 		config.DKIMUID, config.DKIMGID = -1, -1
 		config.RspamdJail = "rspamd"
+		config.DovecotJail = "dovecot"
 		config.JailDKIMDir = "/var/lib/rspamd/dkim"
 		config.DKIMOwner = "rspamd:rspamd"
 		config.PauseFile = "/var/db/mail-sync-paused"
@@ -94,6 +101,11 @@ func Load(path, variant string) (Config, error) {
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&config); err != nil && err != io.EOF {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if config.Certificates != nil {
+		if err := config.Certificates.complete(config); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	return config, nil
 }

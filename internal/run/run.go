@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dymmer-code/dym-mailserver/internal/certs"
 	"github.com/dymmer-code/dym-mailserver/internal/dkim"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/maps"
@@ -20,6 +21,7 @@ import (
 // Source is where domains, identities and records are.
 type Source interface {
 	dkim.DNS
+	certs.DNS
 	Domains(context.Context) ([]string, error)
 	Identities(context.Context, string) ([]dymmer.Identity, error)
 }
@@ -29,6 +31,8 @@ type Syncer struct {
 	Source Source
 	DryRun bool
 	Exec   func(name string, args ...string) error
+	// Issuer gets the certificates; nil is the ACME server of the configuration.
+	Issuer certs.Issuer
 }
 
 // Result of a run: why nothing was done, or what was found and which files changed (or would, in a dry run).
@@ -39,6 +43,8 @@ type Result struct {
 	Changed []string
 	// DKIM says what was done for each domain that needed something.
 	DKIM []string
+	// Certificates says what was done for each name that needed something.
+	Certificates []string
 }
 
 // Status is what is kept of the last run.
@@ -96,7 +102,16 @@ func (s Syncer) pass(ctx context.Context) (Result, error) {
 	}
 	result, err := s.identities(ctx, domains)
 	result.DKIM = signed
-	return result, errors.Join(failedKeys, err)
+	if result.Skipped != "" {
+		return result, errors.Join(failedKeys, err)
+	}
+	// The certificates come last, as asking for one takes a while.
+	certificates, failedCertificates := s.certificates(ctx, domains)
+	result.Certificates = certificates
+	if errors.Is(failedCertificates, dymmer.ErrMaintenance) {
+		result.Skipped, failedCertificates = dymmer.ErrMaintenance.Error(), nil
+	}
+	return result, errors.Join(failedKeys, err, failedCertificates)
 }
 
 func (s Syncer) dkimKeys() dkim.Keys {

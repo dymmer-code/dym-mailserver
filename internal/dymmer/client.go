@@ -123,21 +123,37 @@ func (c *Client) Records(ctx context.Context, zone, host, kind string) ([]Record
 }
 
 // CreateTXT publishes a record. Dymmer decides what a mail server may write and never replaces a DKIM key.
-func (c *Client) CreateTXT(ctx context.Context, zone, host, value string, ttl int) error {
+func (c *Client) CreateTXT(ctx context.Context, zone, host, value string, ttl int) (string, error) {
 	body, err := json.Marshal(map[string]any{"record": map[string]any{
 		"type": "TXT", "host": host, "time_to_live": ttl, "content": map[string]string{"value": value},
 	}})
 	if err != nil {
-		return err
+		return "", err
 	}
 	var answer struct {
 		Status string `json:"status"`
+		ID     string `json:"id"`
 	}
 	if err := c.do(ctx, http.MethodPost, "/internal/v1/mail_servers/zones/"+url.PathEscape(zone)+"/records", body, &answer); err != nil {
+		return "", err
+	}
+	if answer.Status != "ok" || answer.ID == "" {
+		return "", fmt.Errorf("Dymmer did not confirm the record of %s", zone)
+	}
+	return answer.ID, nil
+}
+
+// DeleteRecord removes a record this server created.
+func (c *Client) DeleteRecord(ctx context.Context, zone, id string) error {
+	var answer struct {
+		Status string `json:"status"`
+	}
+	path := "/internal/v1/mail_servers/zones/" + url.PathEscape(zone) + "/records/" + url.PathEscape(id)
+	if err := c.do(ctx, http.MethodDelete, path, nil, &answer); err != nil {
 		return err
 	}
 	if answer.Status != "ok" {
-		return fmt.Errorf("Dymmer did not confirm the record of %s", zone)
+		return fmt.Errorf("Dymmer did not confirm the removal of a record of %s", zone)
 	}
 	return nil
 }

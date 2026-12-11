@@ -32,7 +32,7 @@ var domainName = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[
 // DNS is where the records are.
 type DNS interface {
 	Records(ctx context.Context, zone, host, kind string) ([]dymmer.Record, error)
-	CreateTXT(ctx context.Context, zone, host, value string, ttl int) error
+	CreateTXT(ctx context.Context, zone, host, value string, ttl int) (string, error)
 }
 
 type Keys struct {
@@ -146,7 +146,7 @@ func (k Keys) publish(ctx context.Context, domain, public string) error {
 		return err
 	}
 	if len(records) == 0 {
-		if err := k.DNS.CreateTXT(ctx, domain, host, "v=DKIM1; k=rsa; p="+public, ttl); err != nil {
+		if _, err := k.DNS.CreateTXT(ctx, domain, host, "v=DKIM1; k=rsa; p="+public, ttl); err != nil {
 			return err
 		}
 		if records, err = k.DNS.Records(ctx, domain, host, "TXT"); err != nil {

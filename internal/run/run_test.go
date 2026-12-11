@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dymmer-code/dym-mailserver/internal/certs"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/maps"
 )
@@ -24,12 +25,14 @@ func (s *source) Records(_ context.Context, zone, _, _ string) ([]dymmer.Record,
 	return s.records[zone], s.noDNS[zone]
 }
 
-func (s *source) CreateTXT(_ context.Context, zone, _, value string, _ int) error {
+func (s *source) CreateTXT(_ context.Context, zone, _, value string, _ int) (string, error) {
 	var record dymmer.Record
 	record.Content.Value = value
 	s.records[zone] = append(s.records[zone], record)
-	return nil
+	return "id", nil
 }
+
+func (s *source) DeleteRecord(context.Context, string, string) error { return nil }
 
 func (s *source) Domains(context.Context) ([]string, error) { return s.domains, s.fail[""] }
 
@@ -43,6 +46,7 @@ type host struct {
 	config   Config
 	commands []string
 	failing  string
+	issuer   certs.Issuer
 }
 
 func newHost(t *testing.T, variant string) *host {
@@ -73,7 +77,7 @@ func newHost(t *testing.T, variant string) *host {
 }
 
 func (h *host) run(dry bool) (Result, error) {
-	syncer := Syncer{Config: h.config, Source: h.source, DryRun: dry, Exec: func(name string, args ...string) error {
+	syncer := Syncer{Config: h.config, Source: h.source, DryRun: dry, Issuer: h.issuer, Exec: func(name string, args ...string) error {
 		command := strings.Join(append([]string{name}, args...), " ")
 		h.commands = append(h.commands, command)
 		if h.failing != "" && strings.Contains(command, h.failing) {

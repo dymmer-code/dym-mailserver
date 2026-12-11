@@ -7,41 +7,12 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/dymmer-code/dym-mailserver/internal/files"
 )
 
-// replace writes a file atomically. It keeps the mode and the owner of the one it replaces: whoever set the
-// installation up decides who reads it. A new file is readable by all, as the services run with other users.
-func replace(path, content string) error {
-	mode := fs.FileMode(0o644)
-	var owner *syscall.Stat_t
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-		owner, _ = info.Sys().(*syscall.Stat_t)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temporary.Name())
-	defer temporary.Close()
-	if _, err := temporary.WriteString(content); err != nil {
-		return err
-	}
-	if owner != nil && (int(owner.Uid) != os.Geteuid() || int(owner.Gid) != os.Getegid()) {
-		if err := temporary.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
-			return err
-		}
-	}
-	if err := temporary.Chmod(mode); err != nil {
-		return err
-	}
-	if err := temporary.Sync(); err != nil {
-		return err
-	}
-	return os.Rename(temporary.Name(), path)
-}
+// replace writes a file atomically; a new one is readable by all, as the services run with other users.
+func replace(path, content string) error { return files.Replace(path, content, 0o644) }
 
 func touch(path string) error {
 	now := time.Now()

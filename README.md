@@ -1,8 +1,8 @@
 # dym mailserver
 
 The plugin of [`dym`](https://github.com/dymmer-code/dym) for the mail server of a host that takes its domains and
-addresses from [Dymmer](https://dymmer.com). Today it keeps DKIM, the users of Dovecot
-and the maps of Postfix up to date.
+addresses from [Dymmer](https://dymmer.com). Today it keeps DKIM, the users of Dovecot,
+the maps of Postfix and the TLS certificates up to date.
 
 ## Install
 
@@ -53,6 +53,32 @@ It runs once and ends; schedule it with cron or a loop of the container.
 Each domain gets an RSA key of 2048 bits, selector `mail`, and its TXT record in Dymmer. A published key is never
 replaced: with a record and no private key, or with another one, nothing is touched and the run fails for that domain
 only. `import-dkim-key` installs the original key when its record already exists and matches it.
+
+## Certificates
+
+Only with a `certificates` section. The plugin asks the CA itself (ACME, validated by a DNS record in Dymmer):
+`certbot` is not needed.
+
+```yaml
+certificates:
+  hostname: mx.example.com     # the certificate Postfix and Dovecot use by default
+  aliases: []                  # other names of it
+  hostname_zone:               # zone of Dymmer for those names, if not their parent
+  email: admin@example.com
+  # directory: https://acme-staging-v02.api.letsencrypt.org/directory
+```
+
+Each domain also gets one for `mail.<domain>`, given by name (SNI) to Dovecot and Postfix. A certificate is asked
+for again 30 days before its end. Using it means accepting the terms of the CA.
+
+- What is installed and still good is kept, so taking over an installation does not ask for everything again.
+- A certificate that works is never replaced by one that does not; a name that fails waits 6 hours.
+- The validation records are removed after each attempt.
+- `jails` asks `doveconf` about the new configuration and keeps the previous one if it is refused.
+
+Where each file goes follows the variant, and can be changed with `default` (list of `dir`, `cert`, `key`),
+`sni_dir`, `sni_dir_inside`, `dovecot_conf`, `bundle_dir`, `bundle_dir_inside` and `postfix_map`. Dovecot has to
+include `dovecot_conf`, and Postfix to have `tls_server_sni_maps = hash:` of `postfix_map`.
 
 ## What it guarantees
 

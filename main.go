@@ -20,7 +20,7 @@ var version = "dev"
 
 const usage = `usage: dym mailserver <command>
 
-  sync [--dry-run]   bring DKIM, the users of Dovecot and the maps of Postfix up to date with Dymmer
+  sync [--dry-run]   bring DKIM, users, maps and certificates up to date with Dymmer
   import-dkim-key <domain> <file>
                      install the original key of a domain whose DKIM record already exists
   status             how the last run went
@@ -122,6 +122,9 @@ func synchronize(config run.Config, secret string, dry bool, out, errOut io.Writ
 	result, err := s.Run(context.Background())
 	for _, line := range result.DKIM {
 		fmt.Fprintln(out, "DKIM", line)
+	}
+	for _, line := range result.Certificates {
+		fmt.Fprintln(out, "certificate", line)
 	}
 	switch {
 	case err != nil:

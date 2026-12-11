@@ -48,8 +48,8 @@ func TestCreateTXT(t *testing.T) {
 	}))
 	defer s.Close()
 	c, _ := New(s.URL, "s", "test")
-	if err := c.CreateTXT(context.Background(), "one.test", "mail._domainkey", "v=DKIM1; p=x", 3600); err != nil {
-		t.Fatal(err)
+	if id, err := c.CreateTXT(context.Background(), "one.test", "mail._domainkey", "v=DKIM1; p=x", 3600); err != nil || id != "r9" {
+		t.Fatal(id, err)
 	}
 	record := got["record"]
 	if record["type"] != "TXT" || record["host"] != "mail._domainkey" || record["time_to_live"] != float64(3600) ||
@@ -60,11 +60,22 @@ func TestCreateTXT(t *testing.T) {
 
 func TestARefusedCreationSaysWhy(t *testing.T) {
 	c, _ := server(t, 409, `{"status":"error","reason":"maintenance"}`)
-	if err := c.CreateTXT(context.Background(), "one.test", "h", "v", 60); err != ErrMaintenance {
+	if _, err := c.CreateTXT(context.Background(), "one.test", "h", "v", 60); err != ErrMaintenance {
 		t.Fatal(err)
 	}
 	c, _ = server(t, 409, `{"status":"error","reason":"conflict"}`)
-	if err := c.CreateTXT(context.Background(), "one.test", "h", "v", 60); err == nil || err == ErrMaintenance || !strings.Contains(err.Error(), "conflict") {
+	if _, err := c.CreateTXT(context.Background(), "one.test", "h", "v", 60); err == nil || err == ErrMaintenance || !strings.Contains(err.Error(), "conflict") {
 		t.Fatal(err)
+	}
+}
+
+func TestDeleteRecord(t *testing.T) {
+	c, requests := server(t, 200, `{"status":"ok"}`)
+	if err := c.DeleteRecord(context.Background(), "one.test", "r9"); err != nil {
+		t.Fatal(err)
+	}
+	r := (*requests)[0]
+	if r.Method != http.MethodDelete || r.URL.Path != "/internal/v1/mail_servers/zones/one.test/records/r9" {
+		t.Fatal(r.Method, r.URL.Path)
 	}
 }
