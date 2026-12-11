@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/dymmer-code/dym-mailserver/internal/dmarc"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/mailbox"
 )
@@ -26,13 +29,47 @@ type Purge struct {
 	SnapshotDataset string `yaml:"snapshot_dataset"`
 }
 
+// DMARC is the mailbox of the aggregate reports and whom to believe.
+type DMARC struct {
+	Mailbox string `yaml:"mailbox"`
+	// Reporters adds senders to the ones that come with the plugin: the address, and the domains that may sign for it.
+	// An empty list takes one out.
+	Reporters map[string][]string `yaml:"reporters"`
+	Max       int                 `yaml:"max"`
+	SinceDays int                 `yaml:"since_days"`
+}
+
+func (d *DMARC) complete() error {
+	if !strings.Contains(d.Mailbox, "@") {
+		return errors.New("the dmarc section needs the mailbox that collects the reports")
+	}
+	if d.Max <= 0 {
+		d.Max = 100
+	}
+	if d.SinceDays <= 0 {
+		d.SinceDays = 14
+	}
+	reporters := dmarc.DefaultReporters()
+	for address, domains := range d.Reporters {
+		address = strings.ToLower(address)
+		if len(domains) == 0 {
+			delete(reporters, address)
+			continue
+		}
+		reporters[address] = domains
+	}
+	d.Reporters = reporters
+	return nil
+}
+
 // Names are the runs whose status is kept.
-var Names = []string{syncName, "usage", "retention", "purge-storages"}
+var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc"}
 
 // MailboxAPI is what these runs need of Dymmer.
 type MailboxAPI interface {
 	mailbox.UsageAPI
 	mailbox.StorageAPI
+	dmarc.API
 }
 
 // Tasks are the runs on the mailboxes, each one with its own lock and status: they have their own pace.
@@ -99,6 +136,28 @@ func (t Tasks) PurgeStorages(ctx context.Context) (string, error) {
 			return "simulation: nothing is deleted", false, err
 		}
 		return fmt.Sprintf("%d storages deleted", count), true, err
+	})
+}
+
+// DMARC deposits the new aggregate reports of the mailbox, or says which ones it would.
+func (t Tasks) DMARC(ctx context.Context) (string, error) {
+	return t.do(ctx, "dmarc", func(ctx context.Context) (string, bool, error) {
+		section := t.Config.DMARC
+		if section == nil {
+			return "", false, errors.New("dmarc needs the dmarc section of the configuration, with its mailbox")
+		}
+		doveadm, err := t.doveadm()
+		if err != nil {
+			return "", false, err
+		}
+		result, err := dmarc.Depositor{API: t.API, Doveadm: doveadm, Mailbox: section.Mailbox, Reporters: section.Reporters,
+			Max: section.Max, SinceDays: section.SinceDays, StateFile: filepath.Join(t.Config.StateDir, "dmarc-reports.json"),
+			DryRun: t.DryRun, Log: t.Log, Signers: dmarc.Signers(nil), Now: time.Now,
+		}.Run(ctx)
+		if t.DryRun {
+			return fmt.Sprintf("dry run: %d messages, %d reports to deposit, %d verified", result.Messages, result.Reports, result.Verified), false, err
+		}
+		return fmt.Sprintf("%d messages read, %d reports deposited (%d verified)", result.Messages, result.Reports, result.Verified), true, err
 	})
 }
 

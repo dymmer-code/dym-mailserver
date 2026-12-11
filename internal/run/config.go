@@ -23,6 +23,8 @@ type Config struct {
 	MailRoot  string     `yaml:"mail_root"`
 	Retention *Retention `yaml:"retention"`
 	Purge     *Purge     `yaml:"purge"`
+	// DMARC is only of the server whose mailbox collects the reports.
+	DMARC *DMARC `yaml:"dmarc"`
 	// Certificates are kept only if this is given.
 	Certificates *Certificates `yaml:"certificates"`
 	// Jail and JailMapsDir are only of `jails`: the jail of Postfix and MapsDir as seen from inside it.
@@ -115,6 +117,11 @@ func Load(path, variant string) (Config, error) {
 	}
 	if p := config.Purge; p != nil && p.Max == 0 {
 		p.Max = 3
+	}
+	if d := config.DMARC; d != nil {
+		if err := d.complete(); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	if config.Certificates != nil {
 		if err := config.Certificates.complete(config); err != nil {

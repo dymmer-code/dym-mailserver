@@ -127,3 +127,45 @@ func TestPausedOrWithoutDoveadmNothingIsDone(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func (*boxes) DepositDMARC(_ context.Context, reports []dymmer.Report) ([]dymmer.DepositResult, error) {
+	return make([]dymmer.DepositResult, len(reports)), nil
+}
+
+func TestDMARCNeedsItsSectionAndHasDefaults(t *testing.T) {
+	task, _, _ := tasks(t, "")
+	if _, err := task.DMARC(context.Background()); err == nil {
+		t.Fatal("it ran without a mailbox")
+	}
+	task, _, commands := tasks(t, "dmarc: {mailbox: reports@x.test, reporters: {Reports@Other.test: [other.test], dmarcreport@microsoft.com: []}}\n")
+	section := task.Config.DMARC
+	if section.Max != 100 || section.SinceDays != 14 {
+		t.Fatalf("%+v", section)
+	}
+	// the ones that come with it are kept, the given ones are added and an empty list takes one out
+	if len(section.Reporters) != 2 || section.Reporters["reports@other.test"][0] != "other.test" || section.Reporters["noreply-dmarc-support@google.com"] == nil {
+		t.Fatalf("%+v", section.Reporters)
+	}
+	message, err := task.DMARC(context.Background())
+	if err != nil || message != "0 messages read, 0 reports deposited (0 verified)" {
+		t.Fatal(message, err)
+	}
+	if !strings.HasPrefix((*commands)[0], "/usr/sbin/jexec dovecot doveadm search -u reports@x.test mailbox INBOX SINCE ") {
+		t.Fatal(*commands)
+	}
+	if status, err := ReadStatus(task.Config.StateDir, "dmarc"); err != nil || status.LastSuccess == "" {
+		t.Fatal(status, err)
+	}
+	task.DryRun = true
+	if message, err := task.DMARC(context.Background()); err != nil || !strings.HasPrefix(message, "dry run:") {
+		t.Fatal(message, err)
+	}
+}
+
+func TestDMARCWithoutAMailboxIsRefused(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(file, []byte("variant: jails\ndmarc: {}\n"), 0o600)
+	if _, err := Load(file, ""); err == nil {
+		t.Fatal("no mailbox was accepted")
+	}
+}

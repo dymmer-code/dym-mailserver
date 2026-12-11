@@ -29,6 +29,7 @@ const usage = `usage: dym mailserver <command>
                      expire what is old in the Spam and Trash folders
   purge-storages [--dry-run]
                      delete the mail of the mailboxes that are gone, once their time is up
+  dmarc [--dry-run]  deposit in Dymmer the DMARC reports that arrived in their mailbox
   status             how the last runs went
   version
 
@@ -61,7 +62,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 	case "help", "--help", "-h":
 		fmt.Fprint(out, usage)
 		return 0
-	case "sync", "usage", "retention", "purge-storages":
+	case "sync", "usage", "retention", "purge-storages", "dmarc":
 		flags.BoolVar(&dry, "dry-run", false, "only say what would change")
 	case "status", "import-dkim-key":
 	default:
@@ -82,7 +83,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		switch name {
 		case "status":
 			err = status(config, out)
-		case "usage", "retention", "purge-storages":
+		case "usage", "retention", "purge-storages", "dmarc":
 			err = task(config, env("DYMMER_TOKEN"), name, dry, out, errOut)
 		case "import-dkim-key":
 			err = importKey(config, env("DYMMER_TOKEN"), flags.Arg(0), flags.Arg(1), out, errOut)
@@ -170,7 +171,7 @@ func task(config run.Config, secret, name string, dry bool, out, errOut io.Write
 			return output, nil
 		}}
 	do := map[string]func(context.Context) (string, error){
-		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages,
+		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages, "dmarc": tasks.DMARC,
 	}[name]
 	message, err := do(context.Background())
 	if message != "" {

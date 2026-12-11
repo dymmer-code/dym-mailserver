@@ -1,0 +1,31 @@
+DKIM-Signature: a=rsa-sha256; bh=FE1MRCmP/wVbE+vbmjRrdKoSkR8f/2ecGqcAWAmgZEw=;
+ c=simple/simple; d=google.com; h=From:To:Subject; s=sel; t=1797007079;
+ v=1; x=1768003200;
+ b=SV+ZPtqeLn9S9kEGPpWEtdAuSlelDrTYkKryiaiZznvmTJ/M3FcYW9PK4vWDfiNkEO2JvKmz
+ 2tfUUyXacG9tGfKBijI3usYrfaJ9v94rA2ESsN1Y0IgUNtCJND+pwaNESRfKaLpDEX6HnefuFBc
+ DXcZ+SRGkb/OtkJUMO+NOMCOUSDWhDobvNDyBgopxdJHA4hPuwmBnz0qJRa8DFl+mPFIUHLZnp7
+ zYRKTnZjVyFK2od32qur5skofO7/FCO1BSo8qtpcLSFxPHSobmtjGa52SRqKF0l0GGk6MKDSnyA
+ gz7n4qBBjTEeVsvnK9CaRiNmfIYLKJ1llkQGicSU0iJiQ==
+From: noreply-dmarc-support@google.com
+To: reports@example.net
+Subject: Report domain: example.com
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset="utf-8"
+
+Report attached
+--b1
+Content-Type: application/gzip
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="r.xml.gz"
+
+H4sIAAAAAAAA/3yS3W7bMAyFX2XofcPYRVYE4Ni9icFItCNEf6Pkrn37wj9JHQTolcljneOPtPDt
+I/hf76LFpfjnqdntn94IexF7YnMhVMlJaxeksuXKhEmHLnIQGlIavOxMCgg3ESWw8xSTSvafzzaw
+mucy5ink79axnLvGO0sNwneDlqt0ynEQwpMMLlLz+vu1eTm2+z3CoqBEO8ttezgcjwhTj7C1wgN+
+Tt6Zzy6PJ+/KWaZPpcAuknxwyFe6VcNM/0ZWjtVFQciE2VRqDwjTE9leXCBFWAqEx3AVk9QSavpP
+WNKoRjqXqTm2u/2u3TUI3yKaNMZKLwhLcWWVd/Yj1ynOupJTcdWlSDFNTFsFZ4zMpSDMJZbcU8/O
+I0wVwmMizGTOSqyud6KF8CxsRbteU7jfyvYFwp2Hx3ruVMroa1k5flxsES+mJqXpGiDcWlwy1iHW
+ZjvNj6nr+WXim3m2wT0hXH8M9CL2xOZCXwMAsUX8/goDAAA=
+--b1--

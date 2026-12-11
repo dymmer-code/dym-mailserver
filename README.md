@@ -3,7 +3,7 @@
 The plugin of [`dym`](https://github.com/dymmer-code/dym) for the mail server of a host that takes its domains and
 addresses from [Dymmer](https://dymmer.com). Today it keeps DKIM, the users of Dovecot,
 the maps of Postfix and the TLS certificates up to date, and
-looks after the mail kept for each mailbox.
+looks after the mail kept for each mailbox, and deposits the DMARC reports that arrive.
 
 ## Install
 
@@ -113,6 +113,32 @@ purge:
   follows a link.
 - A mailbox that `retention` cannot read is left whole and the run fails; the others are done.
 - `usage` reports every mailbox or none.
+
+## DMARC reports
+
+Only on the server whose mailbox collects the aggregate reports (`rua`) of the domains, and only with this section:
+
+```yaml
+dmarc:
+  mailbox: reports@example.com
+  # max: 100            # newest messages read in a run
+  # since_days: 14
+  # reporters:          # added to Google and Microsoft; [] takes one out
+  #   reports@example.net: [example.net]
+```
+
+```sh
+dym mailserver dmarc --dry-run
+dym mailserver dmarc
+```
+
+It needs `doveadm`, and never changes or deletes a message. Anybody can write to that mailbox, so a report is
+`verified` only when the mail proves who sent it: one From, of a known reporter, and a DKIM signature of one of its
+domains that verifies as of the day the mail arrived. The others are deposited unverified. Nothing is marked done when
+Dymmer fails or is in maintenance.
+
+The DKIM verification in `internal/dkimverify` is copied from
+[go-msgauth](https://github.com/emersion/go-msgauth) (MIT).
 
 ## What it guarantees
 
