@@ -15,7 +15,11 @@ import (
 type boxes struct {
 	confirmed int
 	events    []dymmer.NewsletterEvent
+	notices   []byte
+	noticeErr error
 }
+
+func (b *boxes) Communications(context.Context) ([]byte, error) { return b.notices, b.noticeErr }
 
 func (*boxes) Mailboxes(context.Context) ([]string, error) { return []string{"ann@one.test"}, nil }
 
@@ -240,5 +244,140 @@ func TestOnlyACompleteRunLeavesTheMarkerThatTheMonitorReads(t *testing.T) {
 	record(dir, "usage", "ok", nil, true)
 	if info, _ := os.Stat(marker); time.Since(info.ModTime()) > time.Minute {
 		t.Fatal("a complete run did not move the marker")
+	}
+}
+
+func communicationsTask(t *testing.T, extra string) (Tasks, *boxes, string, *[]string) {
+	t.Helper()
+	task, api, _ := tasks(t, "")
+	dir := t.TempDir()
+	file := filepath.Join(dir, "notices.json")
+	yaml := "communications:\n  file: " + file + "\n  check: [checker, --check-notices, \"{file}\"]\n" + extra
+	config, err := Load(writeConfig(t, task.Config, yaml), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Config = config
+	api.notices = []byte(`{"status":"ok","templates":{"bounce":"hello"}}` + "\n")
+	var checked []string
+	task.Output = func(name string, args ...string) ([]byte, error) {
+		checked = append(checked, name+" "+strings.Join(args, " "))
+		return nil, nil
+	}
+	return task, api, file, &checked
+}
+
+// writeConfig writes the configuration of the host of the test with more sections and gives its path.
+func writeConfig(t *testing.T, config Config, more string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	content := "variant: jails\nusers_file: " + config.UsersFile + "\nmail_root: " + config.MailRoot + "\nstate_dir: " + config.StateDir +
+		"\npause_file: " + config.PauseFile + "\n" + more
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func TestTheTemplatesAreCheckedBeforeTheyReplaceTheOnesInUse(t *testing.T) {
+	task, api, file, checked := communicationsTask(t, "")
+	if _, err := task.Communications(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(file); string(got) != string(api.notices) {
+		t.Fatalf("the templates were not installed as they came: %q", got)
+	}
+	if info, _ := os.Stat(file); info.Mode().Perm() != 0o644 {
+		t.Fatal("the services that read them are other users:", info.Mode())
+	}
+	if len(*checked) != 1 || !strings.HasPrefix((*checked)[0], "checker --check-notices "+filepath.Dir(file)) {
+		t.Fatal("they were not checked first:", *checked)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(file))
+	if len(entries) != 1 {
+		t.Fatal("a temporary file was left:", entries)
+	}
+	status, err := ReadStatus(task.Config.StateDir, "communications")
+	if err != nil || status.LastSuccess == "" {
+		t.Fatal(status, err)
+	}
+}
+
+func TestTemplatesThatAreNotValidKeepTheOnesInUse(t *testing.T) {
+	task, _, file, _ := communicationsTask(t, "")
+	os.WriteFile(file, []byte("old"), 0o644)
+	task.Output = func(string, ...string) ([]byte, error) { return nil, errors.New("exit status 1: bad template") }
+	if _, err := task.Communications(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	if got, _ := os.ReadFile(file); string(got) != "old" {
+		t.Fatalf("the templates in use were replaced: %q", got)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(file)); len(entries) != 1 {
+		t.Fatal("a temporary file was left:", entries)
+	}
+	if status, _ := ReadStatus(task.Config.StateDir, "communications"); status.LastSuccess != "" {
+		t.Fatal("a failed run counted as complete")
+	}
+}
+
+func TestAnAnswerThatIsNotOkOrADownDymmerChangesNothing(t *testing.T) {
+	for name, set := range map[string]func(*boxes){
+		"not ok":      func(b *boxes) { b.notices = []byte(`{"status":"error"}`) },
+		"not json":    func(b *boxes) { b.notices = []byte("<html>") },
+		"unreachable": func(b *boxes) { b.noticeErr = errors.New("Dymmer could not be reached") },
+	} {
+		task, api, file, checked := communicationsTask(t, "")
+		os.WriteFile(file, []byte("old"), 0o644)
+		set(api)
+		if _, err := task.Communications(context.Background()); err == nil {
+			t.Fatal(name, "no error")
+		}
+		if got, _ := os.ReadFile(file); string(got) != "old" || len(*checked) != 0 {
+			t.Fatal(name, "something changed:", string(got), *checked)
+		}
+	}
+}
+
+func TestMaintenanceAndPauseLeaveTheTemplatesAlone(t *testing.T) {
+	task, api, file, _ := communicationsTask(t, "")
+	os.WriteFile(file, []byte("old"), 0o644)
+	api.noticeErr = dymmer.ErrMaintenance
+	if message, err := task.Communications(context.Background()); err != nil || !strings.Contains(message, "maintenance") {
+		t.Fatal(message, err)
+	}
+	api.noticeErr = nil
+	os.WriteFile(task.Config.PauseFile, nil, 0o600)
+	if message, err := task.Communications(context.Background()); err != nil || !strings.Contains(message, "paused") {
+		t.Fatal(message, err)
+	}
+	if got, _ := os.ReadFile(file); string(got) != "old" {
+		t.Fatal("the templates changed:", string(got))
+	}
+}
+
+func TestAnUnchangedAnswerDoesNotTouchTheFileNorCheckItAgain(t *testing.T) {
+	task, api, file, checked := communicationsTask(t, "")
+	os.WriteFile(file, api.notices, 0o644)
+	past := time.Now().Add(-time.Hour)
+	os.Chtimes(file, past, past)
+	if _, err := task.Communications(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); info.ModTime().After(past.Add(time.Minute)) || len(*checked) != 0 {
+		t.Fatal("an unchanged file was rewritten or checked:", *checked)
+	}
+	if status, _ := ReadStatus(task.Config.StateDir, "communications"); status.LastSuccess == "" {
+		t.Fatal("a run with nothing to do is a complete one")
+	}
+}
+
+func TestTheCheckSeesTheFileWhereItsOwnJailDoes(t *testing.T) {
+	task, _, _, checked := communicationsTask(t, "  inside_dir: /usr/local/etc/postfix\n")
+	if _, err := task.Communications(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(*checked) != 1 || !strings.HasPrefix((*checked)[0], "checker --check-notices /usr/local/etc/postfix/.notices.json.") {
+		t.Fatal(*checked)
 	}
 }

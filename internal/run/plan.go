@@ -32,6 +32,7 @@ var rhythm = map[string]struct {
 	"purge-storages": {every: time.Hour},
 	"dmarc":          {every: time.Hour},
 	"newsletters":    {every: 2 * time.Minute},
+	"communications": {every: 15 * time.Minute},
 }
 
 // Jobs are the functions that the daemon runs, with their calendar, in the order of Names: only those that can run
@@ -41,6 +42,7 @@ func (c Config) Jobs() ([]schedule.Job, error) {
 	available := map[string]bool{
 		syncName: true, "usage": len(c.Doveadm) > 0, "retention": c.Retention != nil,
 		"purge-storages": c.Purge != nil, "dmarc": c.DMARC != nil, "newsletters": c.Newsletters != nil,
+		"communications": c.Communications != nil,
 	}
 	for name := range c.Schedule {
 		if _, known := rhythm[name]; !known {

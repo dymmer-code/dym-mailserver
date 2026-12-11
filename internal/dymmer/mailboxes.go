@@ -104,3 +104,12 @@ func (c *Client) Purged(ctx context.Context, ids []string) error {
 	}
 	return nil
 }
+
+// Communications are the templates of the notices as Dymmer gave them, to be installed as they came.
+func (c *Client) Communications(ctx context.Context) ([]byte, error) {
+	var body json.RawMessage
+	if err := c.get(ctx, "/internal/v1/mail_servers/communications", &body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}

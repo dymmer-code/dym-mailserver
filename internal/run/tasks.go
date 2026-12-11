@@ -1,10 +1,14 @@
 package run
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,8 +93,29 @@ func (n *Newsletters) complete() error {
 	return nil
 }
 
+// Communications is where the templates of the notices that Postfix sends are kept, and how they are checked.
+type Communications struct {
+	// File is the one that is replaced, as a whole, once the new templates were accepted by Check.
+	File string `yaml:"file"`
+	// Check is a command that exits with an error if the file it is given is not valid; `{file}` is where the
+	// file goes, with the name that this command sees (see InsideDir).
+	Check []string `yaml:"check"`
+	// InsideDir is where the directory of File is for Check, when it runs in another place (a jail).
+	InsideDir string `yaml:"inside_dir"`
+}
+
+func (c *Communications) complete() error {
+	if c.File == "" || !filepath.IsAbs(c.File) {
+		return errors.New("the communications section needs the file of the templates, with its whole path")
+	}
+	if len(c.Check) == 0 || !slices.Contains(c.Check, "{file}") {
+		return errors.New("the communications section needs the command that checks them, with {file} in it")
+	}
+	return nil
+}
+
 // Names are the runs whose status is kept.
-var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters"}
+var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications"}
 
 // MailboxAPI is what these runs need of Dymmer.
 type MailboxAPI interface {
@@ -98,6 +123,8 @@ type MailboxAPI interface {
 	mailbox.StorageAPI
 	dmarc.API
 	newsletters.API
+	// Communications gives the templates of the notices as Dymmer sent them.
+	Communications(context.Context) ([]byte, error)
 }
 
 // Tasks are the runs on the mailboxes, each one with its own lock and status: they have their own pace.
@@ -214,6 +241,71 @@ func (t Tasks) Newsletters(ctx context.Context) (string, error) {
 			return fmt.Sprintf("dry run: %d attempts and %d bounces to deposit", result.Attempts, result.Bounces), false, err
 		}
 		return fmt.Sprintf("%d attempts and %d bounces deposited", result.Attempts, result.Bounces), true, err
+	})
+}
+
+// Communications installs the templates of the notices that Postfix sends. Only what Dymmer says is ok and the
+// checker accepts replaces the ones in use; whatever else, they stay.
+func (t Tasks) Communications(ctx context.Context) (string, error) {
+	return t.do(ctx, "communications", func(ctx context.Context) (string, bool, error) {
+		section := t.Config.Communications
+		if section == nil {
+			return "", false, errors.New("communications needs the communications section of the configuration")
+		}
+		body, err := t.API.Communications(ctx)
+		if err != nil {
+			return "", false, err
+		}
+		var answer struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(body, &answer) != nil {
+			return "", false, errors.New("Dymmer did not answer the templates as expected; the previous ones are kept")
+		}
+		switch answer.Status {
+		case "maintenance":
+			return "", false, dymmer.ErrMaintenance
+		case "ok":
+		default:
+			return "", false, errors.New("Dymmer did not answer the templates as expected; the previous ones are kept")
+		}
+		if current, err := os.ReadFile(section.File); err == nil && bytes.Equal(current, body) {
+			return "templates unchanged", !t.DryRun, nil
+		}
+		dir := filepath.Dir(section.File)
+		temporary, err := os.CreateTemp(dir, "."+filepath.Base(section.File)+".")
+		if err != nil {
+			return "", false, err
+		}
+		defer os.Remove(temporary.Name())
+		if _, err := temporary.Write(body); err != nil {
+			temporary.Close()
+			return "", false, err
+		}
+		if err := temporary.Close(); err != nil {
+			return "", false, err
+		}
+		if err := os.Chmod(temporary.Name(), 0o644); err != nil {
+			return "", false, err
+		}
+		seen := temporary.Name()
+		if section.InsideDir != "" {
+			seen = filepath.Join(section.InsideDir, filepath.Base(seen))
+		}
+		command := slices.Clone(section.Check)
+		for i := range command {
+			command[i] = strings.ReplaceAll(command[i], "{file}", seen)
+		}
+		if _, err := t.Output(command[0], command[1:]...); err != nil {
+			return "", false, fmt.Errorf("the templates are not valid, the previous ones are kept: %w", err)
+		}
+		if t.DryRun {
+			return "dry run: the templates changed and are valid", false, nil
+		}
+		if err := os.Rename(temporary.Name(), section.File); err != nil {
+			return "", false, err
+		}
+		return "templates installed", true, nil
 	})
 }
 

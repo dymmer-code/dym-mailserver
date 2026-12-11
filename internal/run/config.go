@@ -27,6 +27,8 @@ type Config struct {
 	DMARC *DMARC `yaml:"dmarc"`
 	// Newsletters is only of the server that sends them.
 	Newsletters *Newsletters `yaml:"newsletters"`
+	// Communications is only of the server that sends the notices of the bounces.
+	Communications *Communications `yaml:"communications"`
 	// Certificates are kept only if this is given.
 	Certificates *Certificates `yaml:"certificates"`
 	// Jail and JailMapsDir are only of `jails`: the jail of Postfix and MapsDir as seen from inside it.
@@ -129,6 +131,11 @@ func Load(path, variant string) (Config, error) {
 	}
 	if n := config.Newsletters; n != nil {
 		if err := n.complete(); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if c := config.Communications; c != nil {
+		if err := c.complete(); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}

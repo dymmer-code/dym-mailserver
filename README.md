@@ -175,6 +175,21 @@ the token, the recipient and the domain belong together. The mailbox is never ch
 and the messages read are only kept once Dymmer has answered, so a failure is retried. For the later bounces, Postfix
 has to deliver `bounce+<32 hex>@any-domain` to that mailbox, which is its own configuration.
 
+## Notices
+
+Only with a `communications` section. The templates of the notices that Postfix sends (bounces and similar) come
+from Dymmer and are installed as a whole, only after a command of yours accepts them:
+
+```yaml
+communications:
+  file: /etc/postfix/notices.json
+  check: [/usr/local/bin/checker, --check-notices, "{file}"]   # exits with an error if the file is not valid
+  # inside_dir: /etc/postfix     # where the directory of `file` is for the checker, if it runs elsewhere (a jail)
+```
+
+An answer that is not ok, a maintenance, a Dymmer that does not answer or templates that the check refuses leave the
+ones in use as they are. An answer equal to the file in use does not touch it.
+
 ## Running as a service
 
 `dym mailserver run` stays running and does every function on its own calendar, so nothing else has to schedule it:
