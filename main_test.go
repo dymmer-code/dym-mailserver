@@ -90,3 +90,18 @@ func TestCommands(t *testing.T) {
 		t.Fatalf("%d %s", code, out)
 	}
 }
+
+func TestWhatACommandPrintsIsOnlyKeptWhenItFails(t *testing.T) {
+	var out bytes.Buffer
+	run := execute(&out)
+	// bastille prints «[jail]:» on the error output even when it works: that is not for the log
+	if err := run("sh", "-c", "echo '[rspamd]:' >&2; echo output; exit 0"); err != nil || out.Len() != 0 {
+		t.Fatalf("a command that worked left %q (%v)", out.String(), err)
+	}
+	if err := run("sh", "-c", "echo '[rspamd]:' >&2; echo 'doveconf: bad' >&2; exit 3"); err == nil {
+		t.Fatal("a failure was hidden")
+	}
+	if !strings.Contains(out.String(), "doveconf: bad") {
+		t.Fatalf("what a command that failed said is lost: %q", out.String())
+	}
+}

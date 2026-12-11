@@ -124,11 +124,22 @@ func syncer(config run.Config, secret string, errOut io.Writer) (run.Syncer, err
 	if err != nil {
 		return run.Syncer{}, err
 	}
-	return run.Syncer{Config: config, Source: client, Exec: func(name string, args ...string) error {
+	return run.Syncer{Config: config, Source: client, Exec: execute(errOut)}, nil
+}
+
+// execute runs a command and keeps what it printed only if it failed: `bastille cmd` writes a banner to the error
+// output even when all goes well, and it would fill the log with it.
+func execute(errOut io.Writer) func(name string, args ...string) error {
+	return func(name string, args ...string) error {
+		var printed bytes.Buffer
 		cmd := exec.Command(name, args...)
-		cmd.Stdout, cmd.Stderr = errOut, errOut
-		return cmd.Run()
-	}}, nil
+		cmd.Stdout, cmd.Stderr = &printed, &printed
+		err := cmd.Run()
+		if err != nil {
+			errOut.Write(printed.Bytes())
+		}
+		return err
+	}
 }
 
 func importKey(config run.Config, secret, domain, file string, out, errOut io.Writer) error {
