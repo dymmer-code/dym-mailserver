@@ -46,12 +46,19 @@ func (i *issuer) Issue(_ context.Context, names []string) ([]byte, []byte, error
 
 func withCertificates(t *testing.T, variant string) (*host, *issuer) {
 	t.Helper()
+	return withCertificatesAnd(t, variant, "")
+}
+
+// withCertificatesAnd adds lines to the certificates section of the configuration.
+func withCertificatesAnd(t *testing.T, variant, more string) (*host, *issuer) {
+	t.Helper()
 	h := newHost(t, variant)
 	root := filepath.Dir(h.config.StateDir)
 	file := filepath.Join(root, "mailserver.yaml")
 	content := "variant: " + variant + "\nmaps_dir: " + h.config.MapsDir + "\ncertificates:\n  hostname: mx.host.test\n" +
 		"  default: [{dir: " + root + "/default, cert: fullchain.pem, key: privkey.pem}]\n" +
-		"  sni_dir: " + root + "/sni\n  dovecot_conf: " + root + "/tls/dovecot-sni.conf\n  bundle_dir: " + root + "/bundles\n"
+		"  sni_dir: " + root + "/sni\n  dovecot_conf: " + root + "/tls/dovecot-sni.conf\n  bundle_dir: " + root + "/bundles\n" +
+		strings.ReplaceAll(more, "ROOT", root)
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -158,5 +165,54 @@ func TestCertificatesNeedAHostnameAndHaveDefaults(t *testing.T) {
 	if c.Directory == "" || len(c.Resolvers) == 0 || len(c.Default) != 2 || c.Default[0].Cert != "smtpd.pem" ||
 		c.PostfixMap != config.MapsDir+"/sni_maps" || c.DovecotConf != c.SNIDir+"/local.conf" {
 		t.Fatalf("%+v", c)
+	}
+}
+
+func TestACopyOfTheCertificateOfTheServerIsKeptWhereAnotherServiceReadsIt(t *testing.T) {
+	h, _ := withCertificatesAnd(t, "docker", "  extra: [{dir: ROOT/web, cert: fullchain.pem, key: privkey.pem}]\n")
+	root := filepath.Dir(h.config.StateDir)
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fullchain.pem", "privkey.pem"} {
+		if _, err := os.Stat(filepath.Join(root, "web", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "default", "privkey.pem")); err != nil {
+		t.Fatal("the default copies are still written:", err)
+	}
+}
+
+func TestACommandRunsAfterACertificateChangedAndNotWhenNothingDid(t *testing.T) {
+	h, _ := withCertificatesAnd(t, "docker", "  after_change: [[web-reload, now], [web-check]]\n")
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(h.commands, "\n"); !strings.Contains(got, "web-reload now") || !strings.Contains(got, "web-check") {
+		t.Fatal("the commands did not run:", got)
+	}
+	h.commands = nil
+	if _, err := h.run(false); err != nil || strings.Contains(strings.Join(h.commands, "\n"), "web-") {
+		t.Fatal("it ran with nothing changed:", err, h.commands)
+	}
+}
+
+func TestACommandThatFailsIsReportedAndTriedAgainOnTheNextRun(t *testing.T) {
+	h, _ := withCertificatesAnd(t, "docker", "  after_change: [[web-reload]]\n")
+	h.failing = "web-reload"
+	if _, err := h.run(false); err == nil || !strings.Contains(err.Error(), "web-reload") {
+		t.Fatal("the failure is not reported:", err)
+	}
+	h.failing, h.commands = "", nil
+	if _, err := h.run(false); err != nil || !strings.Contains(strings.Join(h.commands, "\n"), "web-reload") {
+		t.Fatal("it was not tried again:", err, h.commands)
+	}
+}
+
+func TestNothingRunsInADryRun(t *testing.T) {
+	h, _ := withCertificatesAnd(t, "docker", "  after_change: [[web-reload]]\n")
+	if _, err := h.run(true); err != nil || strings.Contains(strings.Join(h.commands, "\n"), "web-reload") {
+		t.Fatal(err, h.commands)
 	}
 }

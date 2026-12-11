@@ -81,6 +81,18 @@ Where each file goes follows the variant, and can be changed with `default` (lis
 `sni_dir`, `sni_dir_inside`, `dovecot_conf`, `bundle_dir`, `bundle_dir_inside` and `postfix_map`. Dovecot has to
 include `dovecot_conf`, and Postfix to have `tls_server_sni_maps = hash:` of `postfix_map`.
 
+Another service that uses the certificate of the server (a web front end, for example) can read a copy of it and be
+told when it changes:
+
+```yaml
+certificates:
+  extra: [{dir: /etc/web/tls, cert: fullchain.pem, key: privkey.pem}]   # more copies, besides `default`
+  after_change: [[systemctl, reload, web]]                              # run when a certificate changed
+```
+
+`after_change` runs after Dovecot and Postfix were told, only when a certificate really changed, never in a dry
+run. If a command fails the run fails, and all of them run again on the next one.
+
 ## Mailboxes
 
 Three runs of their own, to be scheduled apart from `sync`:

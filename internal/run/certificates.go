@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/dymmer-code/dym-mailserver/internal/certs"
 )
@@ -21,7 +23,12 @@ type Certificates struct {
 	// Directory is the ACME server.
 	Directory string `yaml:"directory"`
 	// Resolvers are asked for the validation record before the CA is; empty does not wait.
-	Resolvers    []string `yaml:"resolvers"`
+	Resolvers []string `yaml:"resolvers"`
+	// Extra are more places where a copy of the certificate of the server is kept, for another service that reads it.
+	Extra []certs.Pair `yaml:"extra"`
+	// AfterChange are commands run when a certificate changed, after the services of the mail were told: for
+	// whatever else uses it. If one fails the run fails and they all run again on the next one.
+	AfterChange  [][]string `yaml:"after_change"`
 	certs.Layout `yaml:",inline"`
 }
 
@@ -64,6 +71,7 @@ func (c *Certificates) complete(config Config) error {
 	if len(c.Default) == 0 {
 		c.Default = defaults.Default
 	}
+	c.Default = append(slices.Clone(c.Default), c.Extra...)
 	set(&c.SNIDir, defaults.SNIDir)
 	set(&c.SNIDirInside, defaults.SNIDirInside)
 	set(&c.DovecotConf, defaults.DovecotConf)
@@ -130,6 +138,21 @@ func (s Syncer) certificates(ctx context.Context, domains []string) ([]string, e
 }
 
 func (s Syncer) applyCertificates() error {
+	if err := s.tellTheMailServices(); err != nil {
+		return err
+	}
+	for _, command := range s.Config.Certificates.AfterChange {
+		if len(command) == 0 {
+			continue
+		}
+		if err := s.Exec(command[0], command[1:]...); err != nil {
+			return fmt.Errorf("%s: %w", strings.Join(command, " "), err)
+		}
+	}
+	return nil
+}
+
+func (s Syncer) tellTheMailServices() error {
 	if s.Config.Variant == "docker" {
 		if err := touch(filepath.Join(filepath.Dir(s.Config.Certificates.DovecotConf), marker)); err != nil {
 			return err
