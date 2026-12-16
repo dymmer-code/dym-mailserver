@@ -269,6 +269,68 @@ after the runs in progress, which are never cut off. Only one daemon runs per st
 - If applying fails, the next run does it again.
 - Password hashes and the secret are never printed.
 
+## The contract with Dymmer
+
+What a mail server, this plugin or any other program, can ask Dymmer and must respect. Everything is JSON over HTTPS
+under `/internal/v1/mail_servers`.
+
+### Who is asking
+
+`Authorization: Bearer <secret of the mail server profile>`, sent from one of the addresses of the registered host. A
+wrong secret, another address or a server that may not work answers 401. There is no user token.
+
+A domain belongs to the server when its MX record names the server, the server is allowed to serve it and the domain is
+still active. Usage and abandoned storages are only about the domains for which this server is the one that reports
+the usage.
+
+### Answers
+
+Success is 200 (201 for a new record) with `"status": "ok"`. An error has `"status": "error"` and a `reason`: 401, 403
+(not allowed), 404 (not one of its domains), 409 (maintenance, or a conflict) or 422 (invalid request). Only `ok` counts:
+anything else, or no answer, is never read as "there is nothing", and changes nothing on the server.
+
+In maintenance, `domains` and `communications` answer 200 with `"status": "maintenance"` and an empty list; the rest
+answer 409 with the reason `maintenance`.
+
+### Requests
+
+| Request | What it does |
+|---|---|
+| `GET domains` | `{domains: [name]}`, the domains of the server |
+| `GET domains/:domain/identities` | `{identities: [...]}`, see below |
+| `GET zones/:zone/records?host=&type=` | `{records: [{id, content: {value}}]}` of a domain of the server |
+| `POST zones/:zone/records` | `{record: {type: "TXT", host, time_to_live, content: {value}}}`, answers `{id}` |
+| `DELETE zones/:zone/records/:id` | removes a record this server created |
+| `GET usage` | `{mailboxes: [address]}`, the ones to measure |
+| `PUT usage` | `{measured_at, mailboxes: [{email, used_bytes}]}`, 1 to 1000 without repeats; answers `{updated, unchanged}` |
+| `GET storages` | `{server_time, retention_days, storages: [{id, domain, storage_key, name, abandoned_at, purge_after}]}` |
+| `PUT storages/purged` | `{purged: [id]}`, at most 1000; answers `{purged, stale, unknown}` |
+| `PUT dmarc_reports` | `{reports: [...]}`, at most 50 reports of 500 rows; answers `{results: [{index, result, reason}]}` |
+| `PUT newsletter_events` | `{events: [...]}`, at most 500; answers `{applied, ignored}` |
+| `GET communications` | `{communications: [...]}`, the templates of the notices of the server |
+| `PUT maintenance` | `{maintenance: true \| false}` |
+
+**Identities.** `{id, username, enabled, password_hash, mailbox, forwarding, authorizations}`. `mailbox.storage_key`
+names the directory of the mail (`<domain>/<storage_key>`) and never changes; `forwarding.destination` is a list of
+addresses; `authorizations` are the accounts that may send as this address.
+
+**DNS.** Only TXT records. In its domains the server writes `_acme-challenge.mail` (life of 60 seconds at most, two at a
+time) and `mail._domainkey` (a `v=DKIM1` value, published once: the same value again answers its `id`, another one is a
+409 `conflict`). Other names only if Dymmer has a rule for that exact one. It deletes only what it created.
+
+**Storages.** The clock is `server_time`, never the one of the server: nothing is deleted before `purge_after`. After
+deleting the mail the server confirms the ids; one in `stale` had an owner again.
+
+**DMARC.** Only the server that Dymmer has as collector may deposit (403 `not_collector` for the others). Each report
+is `{domain, organization, reporter_email, report_id, begin, end, policy: {p, sp, adkim, aspf, pct}, rows: [{source_ip,
+count, disposition, dkim, spf, header_from, envelope_from, auth_dkim, auth_spf}], verified, signer}`. `verified` is only
+true when the mail that carried the report proves who sent it. The results are `accepted`, `replaced`, `duplicate`,
+`unknown_domain`, `rate_limited` (send it again later) or `rejected`.
+
+**Newsletter events.** `{token, recipient, outcome, dsn, response, queue_id, at}`, with `outcome` one of
+`accepted_remote`, `deferred`, `failed` or `expired`. The token names the message; what does not match is ignored and
+counted as such.
+
 ## Develop
 
 ```sh
