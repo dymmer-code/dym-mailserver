@@ -183,6 +183,8 @@ func (c *Client) do(ctx context.Context, method, path string, send []byte, into 
 	case http.StatusOK, http.StatusCreated:
 	case http.StatusConflict:
 		return conflict(response.Body, path)
+	case http.StatusUnprocessableEntity:
+		return refused(response.Body, path)
 	default:
 		return fmt.Errorf("Dymmer answered %d to %s", response.StatusCode, path)
 	}
@@ -194,6 +196,24 @@ func (c *Client) do(ctx context.Context, method, path string, send []byte, into 
 		return fmt.Errorf("the answer to %s is not what was expected", path)
 	}
 	return nil
+}
+
+// Refused is Dymmer not taking what was sent: sending it again would not help.
+type Refused struct{ Path, Reason string }
+
+func (r *Refused) Error() string {
+	return fmt.Sprintf("Dymmer answered %d to %s", http.StatusUnprocessableEntity, r.Path)
+}
+
+func refused(body io.Reader, path string) error {
+	var answer struct {
+		Reason string `json:"reason"`
+	}
+	content, _ := io.ReadAll(io.LimitReader(body, 4096))
+	if json.Unmarshal(content, &answer) != nil || !reason.MatchString(answer.Reason) {
+		answer.Reason = ""
+	}
+	return &Refused{Path: path, Reason: answer.Reason}
 }
 
 // A conflict is maintenance unless Dymmer names another reason; only a word of its own is repeated.

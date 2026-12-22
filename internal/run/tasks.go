@@ -14,6 +14,7 @@ import (
 
 	"github.com/dymmer-code/dym-mailserver/internal/cdr"
 	"github.com/dymmer-code/dym-mailserver/internal/dmarc"
+	"github.com/dymmer-code/dym-mailserver/internal/drafts"
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/learning"
 	"github.com/dymmer-code/dym-mailserver/internal/mailbox"
@@ -77,6 +78,26 @@ type Newsletters struct {
 	CDR       []string `yaml:"cdr"`
 	Max       int      `yaml:"max"`
 	SinceDays int      `yaml:"since_days"`
+}
+
+// Drafts is the server that takes campaigns written as emails.
+type Drafts struct {
+	// Mailbox receives what Rspamd accepted.
+	Mailbox string `yaml:"mailbox"`
+	// RspamdMap is where the rule of Rspamd reads the addresses and their writers, as the host sees it.
+	RspamdMap string `yaml:"rspamd_map"`
+}
+
+const draftsMap = "newsletter_drafts"
+
+func (d *Drafts) complete() error {
+	if !strings.Contains(d.Mailbox, "@") {
+		return errors.New("the mailbox of the drafts has to be an address")
+	}
+	if d.RspamdMap == "" {
+		d.RspamdMap = jails + "/rspamd/root/usr/local/etc/rspamd/newsletter_drafts.map"
+	}
+	return nil
 }
 
 func (n *Newsletters) complete() error {
@@ -151,7 +172,7 @@ type CDR struct {
 }
 
 // Names are the runs whose status is kept.
-var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning", "cdr"}
+var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "drafts", "communications", "learning", "cdr"}
 
 // MailboxAPI is what these runs need of Dymmer.
 type MailboxAPI interface {
@@ -159,6 +180,7 @@ type MailboxAPI interface {
 	mailbox.StorageAPI
 	dmarc.API
 	newsletters.API
+	drafts.API
 	// Communications gives the templates of the notices as Dymmer sent them.
 	Communications(context.Context) ([]byte, error)
 }
@@ -279,6 +301,38 @@ func (t Tasks) Newsletters(ctx context.Context) (string, error) {
 			return fmt.Sprintf("dry run: %d attempts and %d bounces to deposit", result.Attempts, result.Bounces), false, err
 		}
 		return fmt.Sprintf("%d attempts and %d bounces deposited", result.Attempts, result.Bounces), true, err
+	})
+}
+
+// Drafts keeps what the server accepts to write campaigns by email, and hands over what arrived.
+func (t Tasks) Drafts(ctx context.Context) (string, error) {
+	return t.do(ctx, "drafts", func(ctx context.Context) (string, bool, error) {
+		section := t.Config.Drafts
+		if section == nil {
+			return "", false, errors.New("drafts needs the drafts section of the configuration, with its mailbox")
+		}
+		if t.Config.Variant != "jails" {
+			return "", false, errors.New("drafts only knows how to apply its maps with jails")
+		}
+		doveadm, err := t.doveadm()
+		if err != nil {
+			return "", false, err
+		}
+		result, err := drafts.Collector{API: t.API, Doveadm: doveadm, Mailbox: section.Mailbox,
+			RspamdMap: section.RspamdMap, PostfixMap: filepath.Join(t.Config.MapsDir, draftsMap),
+			SealFile: filepath.Join(t.Config.StateDir, "drafts.seal"), DryRun: t.DryRun, Log: t.Log,
+			Apply: func() error {
+				if _, err := t.Output("bastille", "cmd", t.Config.Jail, "postmap", "hash:"+t.Config.JailMapsDir+"/"+draftsMap); err != nil {
+					return fmt.Errorf("postmap of %s: %w", draftsMap, err)
+				}
+				_, err := t.Output("bastille", "service", t.Config.Jail, "postfix", "reload")
+				return err
+			},
+		}.Run(ctx)
+		if t.DryRun {
+			return fmt.Sprintf("dry run: %d addresses to accept", result.Addresses), false, err
+		}
+		return fmt.Sprintf("%d addresses, %d drafts deposited, %d messages thrown away", result.Addresses, result.Deposited, result.Discarded), true, err
 	})
 }
 

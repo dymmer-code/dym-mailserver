@@ -175,6 +175,33 @@ the token, the recipient and the domain belong together. The mailbox is never ch
 and the messages read are only kept once Dymmer has answered, so a failure is retried. For the later bounces, Postfix
 has to deliver `bounce+<32 hex>@any-domain` to that mailbox, which is its own configuration.
 
+## Campaigns written by email
+
+Only on the server that holds the mailbox for them, with jails, and only with this section:
+
+```yaml
+drafts:
+  mailbox: drafts@example.com   # an existing mailbox of this server, for nothing else
+  # rspamd_map: /usr/local/bastille/jails/rspamd/root/usr/local/etc/rspamd/newsletter_drafts.map
+```
+
+```sh
+dym mailserver drafts --dry-run
+dym mailserver drafts
+```
+
+Each audience of a newsletter has a secret address (`draft+<16 hex>@domain`) and the identities that may write to it,
+both chosen in Dymmer. Every run writes them again, so a change made by hand does not last, and an answer that is not
+valid leaves the files as they were:
+
+- `rspamd_map`, for the rule of Rspamd that refuses, while the mail is being sent, what is not signed in as one of
+  those identities, has another From, carries attachments or embedded images, or is over 512 KB.
+- `newsletter_drafts`, beside the other maps of Postfix, which delivers those addresses to the mailbox.
+
+The rule and the line of Postfix that reads the map are the configuration of the server. What arrives in the mailbox
+becomes a draft in Dymmer and is removed; it stays while Dymmer cannot be reached. Rspamd marks what it accepts with a
+seal kept in the state directory: a message without it (Rspamd was down) is thrown away.
+
 ## Notices
 
 Only with a `communications` section. The templates of the notices that Postfix sends (bounces and similar) come
@@ -235,8 +262,8 @@ without losing anything if there is less than 1 GiB free.
 dym mailserver run --syslog
 ```
 
-Only what can run here is scheduled: `sync`, `usage` if `doveadm` is known, and `retention`, `purge-storages`, `dmarc` and
-`newsletters` if their section is in the configuration. Each function runs by itself, never twice at once, and a slow one
+Only what can run here is scheduled: `sync`, `usage` if `doveadm` is known, and `retention`, `purge-storages`, `dmarc`,
+`newsletters` and `drafts` if their section is in the configuration. Each function runs by itself, never twice at once, and a slow one
 does not hold back the others. They start a few seconds apart. The pause file and the maintenance of Dymmer are respected
 as in a single run, and a failed run is tried again after 15 minutes at most. Only what changed or failed is logged.
 
@@ -244,6 +271,7 @@ as in a single run, and a failed run is tried again after 15 minutes at most. On
 |---|---|
 | `sync` | every 5 minutes |
 | `newsletters` | every 2 minutes |
+| `drafts` | every minute |
 | `usage`, `dmarc`, `purge-storages` | every hour |
 | `retention` | every day at 04:35 |
 
@@ -298,6 +326,8 @@ answer 409 with the reason `maintenance`.
 |---|---|
 | `GET domains` | `{domains: [name]}`, the domains of the server |
 | `GET domains/:domain/identities` | `{identities: [...]}`, see below |
+| `GET newsletter_drafts` | `{addresses: [{address, senders}]}`, where campaigns can be written by email |
+| `POST newsletter_drafts` | `{address, sender, subject, html, text, id}`; `result` is `created` or `duplicate` |
 | `GET zones/:zone/records?host=&type=` | `{records: [{id, content: {value}}]}` of a domain of the server |
 | `POST zones/:zone/records` | `{record: {type: "TXT", host, time_to_live, content: {value}}}`, answers `{id}` |
 | `DELETE zones/:zone/records/:id` | removes a record this server created |

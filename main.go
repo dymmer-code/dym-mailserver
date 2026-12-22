@@ -33,6 +33,7 @@ const usage = `usage: dym mailserver <command>
   dmarc [--dry-run]  deposit in Dymmer the DMARC reports that arrived in their mailbox
   newsletters [--dry-run]
                      tell Dymmer what happened to the messages of its newsletters
+  drafts [--dry-run] accept campaigns written by email and hand them to Dymmer
   communications [--dry-run]
                      install the templates of the notices that Postfix sends, once they are checked
   learning [--dry-run]
@@ -79,7 +80,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 	case "help", "--help", "-h":
 		fmt.Fprint(out, usage)
 		return 0
-	case "sync", "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning":
+	case "sync", "usage", "retention", "purge-storages", "dmarc", "newsletters", "drafts", "communications", "learning":
 		flags.BoolVar(&dry, "dry-run", false, "only say what would change")
 	case "run":
 		flags.BoolVar(&toSyslog, "syslog", false, "log to syslog instead of the standard error")
@@ -102,7 +103,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		switch name {
 		case "status":
 			err = status(config, out)
-		case "usage", "retention", "purge-storages", "dmarc", "newsletters", "communications", "learning":
+		case "usage", "retention", "purge-storages", "dmarc", "newsletters", "drafts", "communications", "learning":
 			err = task(config, env("DYMMER_TOKEN"), name, dry, out, errOut)
 		case "run":
 			err = serve(path, env("DYM_MAILSERVER_VARIANT"), env("DYMMER_TOKEN"), toSyslog, errOut)
@@ -213,7 +214,7 @@ func task(config run.Config, secret, name string, dry bool, out, errOut io.Write
 			return output, nil
 		}}
 	do := map[string]func(context.Context) (string, error){
-		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages, "dmarc": tasks.DMARC, "newsletters": tasks.Newsletters, "communications": tasks.Communications, "learning": tasks.Learning, "cdr": tasks.CDR,
+		"usage": tasks.Usage, "retention": tasks.Retention, "purge-storages": tasks.PurgeStorages, "dmarc": tasks.DMARC, "newsletters": tasks.Newsletters, "drafts": tasks.Drafts, "communications": tasks.Communications, "learning": tasks.Learning, "cdr": tasks.CDR,
 	}[name]
 	message, err := do(context.Background())
 	if message != "" {

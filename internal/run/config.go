@@ -27,6 +27,8 @@ type Config struct {
 	DMARC *DMARC `yaml:"dmarc"`
 	// Newsletters is only of the server that sends them.
 	Newsletters *Newsletters `yaml:"newsletters"`
+	// Drafts is only of the server whose mailbox takes the campaigns written by email.
+	Drafts *Drafts `yaml:"drafts"`
 	// Communications is only of the server that sends the notices of the bounces.
 	Communications *Communications `yaml:"communications"`
 	// CDR keeps the record of the deliveries: only where the log of Postfix is.
@@ -135,6 +137,11 @@ func Load(path, variant string) (Config, error) {
 	}
 	if n := config.Newsletters; n != nil {
 		if err := n.complete(); err != nil {
+			return Config{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if d := config.Drafts; d != nil {
+		if err := d.complete(); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}

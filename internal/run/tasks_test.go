@@ -20,6 +20,12 @@ type boxes struct {
 	noticeErr error
 }
 
+func (*boxes) DraftAddresses(context.Context) ([]dymmer.DraftAddress, error) {
+	return []dymmer.DraftAddress{}, nil
+}
+
+func (*boxes) DepositDraft(context.Context, dymmer.Draft) (string, error) { return "created", nil }
+
 func (b *boxes) Communications(context.Context) ([]byte, error) { return b.notices, b.noticeErr }
 
 func (*boxes) Mailboxes(context.Context) ([]string, error) { return []string{"ann@one.test"}, nil }
