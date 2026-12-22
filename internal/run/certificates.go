@@ -51,10 +51,11 @@ func (c *Certificates) complete(config Config) error {
 	set(&c.PostfixMap, filepath.Join(config.MapsDir, sniMap))
 	var defaults certs.Layout
 	if config.Variant == "docker" {
+		tls := config.volume("tls")
 		defaults = certs.Layout{
-			Default: []certs.Pair{{Dir: "/tls/default", Cert: "fullchain.pem", Key: "privkey.pem"}},
-			SNIDir:  "/tls/sni", SNIDirInside: "/tls/sni", DovecotConf: "/tls/dovecot-sni.conf",
-			BundleDir: "/tls/postfix-sni", BundleDirInside: "/tls/postfix-sni",
+			Default: []certs.Pair{{Dir: tls + "/default", Cert: "fullchain.pem", Key: "privkey.pem"}},
+			SNIDir:  tls + "/sni", SNIDirInside: "/tls/sni", DovecotConf: tls + "/dovecot-sni.conf",
+			BundleDir: tls + "/postfix-sni", BundleDirInside: "/tls/postfix-sni",
 		}
 	} else {
 		dovecot := jails + "/dovecot/root/usr/local/etc/dovecot"

@@ -281,7 +281,7 @@ func TestConfig(t *testing.T) {
 	if _, err := Load(path, ""); err == nil {
 		t.Fatal("a misspelled key was accepted")
 	}
-	if config, err = Load(filepath.Join(t.TempDir(), "none"), "docker"); err != nil || config.MapsDir != "/etc/postfix/dynamic" {
+	if config, err = Load(filepath.Join(t.TempDir(), "none"), "docker"); err != nil || config.MapsDir != "/var/lib/docker/volumes/dymmer-mail_postfix-dynamic/_data" {
 		t.Fatalf("%+v %v", config, err)
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "none"), ""); err == nil {

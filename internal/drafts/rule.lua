@@ -5,7 +5,7 @@
 -- is accepted when it is signed in as one of the writers of the address, its From is that same address, it has no
 -- other recipient, no attachment nor embedded image and no more than 512 KB. What is accepted gets the address, the
 -- writer and the seal in headers; the plugin throws away what reaches the mailbox without the seal.
-local MAP = '/usr/local/etc/rspamd/newsletter_drafts.map'
+local MAP = '@MAP@'
 local SYMBOL = 'NEWSLETTER_DRAFT'
 local MAX_SIZE = 512 * 1024
 local HEADERS = { 'X-Dymmer-Draft-Address', 'X-Dymmer-Draft-Sender', 'X-Dymmer-Draft-Seal' }

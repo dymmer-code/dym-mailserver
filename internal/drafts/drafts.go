@@ -49,7 +49,11 @@ type Collector struct {
 	Mailbox string
 	// RspamdDir is the configuration of Rspamd, where the rule and its map go; PostfixMap is compiled by Postfix.
 	RspamdDir, PostfixMap, SealFile string
-	// ReloadRules has Rspamd read its rules again; Alias has Postfix deliver what its map says.
+	// RspamdInside is RspamdDir as Rspamd sees it.
+	RspamdInside string
+	// Load makes Rspamd load the rule, ReloadRules has it read its rules again, Alias has Postfix deliver what its map
+	// says.
+	Load        func(line string) (bool, error)
 	ReloadRules func() error
 	Alias       func(changed bool) error
 	DryRun      bool

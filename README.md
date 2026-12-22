@@ -42,12 +42,17 @@ after:                    # commands run after each complete run
 
 | | `docker` | `jails` |
 |---|---|---|
-| Runs | inside a container that shares the volumes with Postfix and Dovecot | on the FreeBSD host |
+| Runs | on the Linux host of the Compose stack | on the FreeBSD host |
 | Applies | touches `maps_dir/.generation`; the containers compile and reload | `postmap` and reload with `bastille` |
-| `users_file` | `/dovecot-users/users` | in the jail of Dovecot |
-| `maps_dir` | `/etc/postfix/dynamic` | in the jail of Postfix |
+| Enters a service with | `docker exec <project>-<service>-1` | `jexec <jail>` |
+| `users_file` | the volume `dovecot-users` | in the jail of Dovecot |
+| `maps_dir` | the volume `postfix-dynamic` | in the jail of Postfix |
+| `state_dir` | `/var/lib/dym-mailserver` | `/var/db/dym-mailserver` |
 
-It runs once and ends; schedule it with cron or a loop of the container.
+In `docker`, `project` (the Compose project, `dymmer-mail`) and `volumes_dir` (`/var/lib/docker/volumes`) say which
+containers and volumes are the ones of the mail. Before the containers start for the first time, `dym mailserver
+bootstrap` leaves what they need: empty maps and users, and a certificate of its own until the real one is issued.
+`dym mailserver run` keeps the calendar, as a service of the host.
 
 ## DKIM
 
@@ -177,12 +182,12 @@ has to deliver `bounce+<32 hex>@any-domain` to that mailbox, which is its own co
 
 ## Campaigns written by email
 
-Only on the server that holds the mailbox for them, with jails, and only with this section:
+Only on the server that holds the mailbox for them, and only with this section:
 
 ```yaml
 drafts:
   mailbox: drafts@example.com   # an existing mailbox of this server, for nothing else
-  # rspamd_dir: /usr/local/bastille/jails/rspamd/root/usr/local/etc/rspamd
+  # rspamd_dir: where the rule goes; the configuration of Rspamd in `jails`, `maps_dir` in `docker`
 ```
 
 ```sh

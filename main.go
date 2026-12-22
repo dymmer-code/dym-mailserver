@@ -34,6 +34,7 @@ const usage = `usage: dym mailserver <command>
   newsletters [--dry-run]
                      tell Dymmer what happened to the messages of its newsletters
   drafts [--dry-run] accept campaigns written by email and hand them to Dymmer
+  bootstrap          write what the containers of the Compose stack need to start
   communications [--dry-run]
                      install the templates of the notices that Postfix sends, once they are checked
   learning [--dry-run]
@@ -84,7 +85,7 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 		flags.BoolVar(&dry, "dry-run", false, "only say what would change")
 	case "run":
 		flags.BoolVar(&toSyslog, "syslog", false, "log to syslog instead of the standard error")
-	case "status", "import-dkim-key":
+	case "status", "import-dkim-key", "bootstrap":
 	default:
 		fmt.Fprint(errOut, usage)
 		return 2
@@ -101,6 +102,8 @@ func command(args []string, env func(string) string, out, errOut io.Writer) int 
 	config, err := run.Load(path, env("DYM_MAILSERVER_VARIANT"))
 	if err == nil {
 		switch name {
+		case "bootstrap":
+			err = run.Bootstrap(config)
 		case "status":
 			err = status(config, out)
 		case "usage", "retention", "purge-storages", "dmarc", "newsletters", "drafts", "communications", "learning":

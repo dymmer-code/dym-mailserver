@@ -61,6 +61,7 @@ func setup(t *testing.T, a *api, d *doveadm) (Collector, *int) {
 	return Collector{API: a, Doveadm: d.run, Mailbox: "drafts@example.net",
 		RspamdDir: rspamd, PostfixMap: filepath.Join(dir, "newsletter_drafts"),
 		SealFile: filepath.Join(dir, "seal"), ReloadRules: func() error { return nil },
+		RspamdInside: "/inside", Load: Server{RulesDir: rspamd}.Load,
 		Alias: func(changed bool) error {
 			if changed {
 				applied++
@@ -201,6 +202,10 @@ func TestInstallsTheRuleAndKeepsItLoaded(t *testing.T) {
 	if !strings.Contains(rule, "NEWSLETTER_DRAFT") || reloads != 1 {
 		t.Fatalf("reloads %d", reloads)
 	}
+	loader := loaderLine("/inside")
+	if !strings.Contains(rule, "/inside/newsletter_drafts.map") {
+		t.Fatal("the rule does not know its map")
+	}
 	if got := read(t, local); got != loader+"\n-- another rule\n" {
 		t.Fatalf("local rules %q", got)
 	}
@@ -208,7 +213,7 @@ func TestInstallsTheRuleAndKeepsItLoaded(t *testing.T) {
 	if err := os.WriteFile(local, []byte("-- replaced\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Run(context.Background()); err != nil || reloads != 2 || !strings.HasPrefix(read(t, local), loader) {
+	if _, err := c.Run(context.Background()); err != nil || reloads != 2 || !strings.HasPrefix(read(t, local), loaderLine("/inside")) {
 		t.Fatalf("%v, reloads %d", err, reloads)
 	}
 }
@@ -229,7 +234,7 @@ func TestAliasAddsTheMapOfPostfixOnce(t *testing.T) {
 	dir := t.TempDir()
 	value := "hash:/etc/postfix/virtual_alias_maps"
 	var ran []string
-	j := Jails{Postfix: "postfix", Rspamd: "rspamd", MapsDir: dir, JailMapsDir: "/etc/postfix",
+	j := Server{Postfix: []string{"jexec", "postfix"}, MapsDir: dir, MapsInside: "/etc/postfix",
 		Run: func(name string, args ...string) ([]byte, error) {
 			line := strings.Join(args, " ")
 			ran = append(ran, line)
@@ -252,5 +257,21 @@ func TestAliasAddsTheMapOfPostfixOnce(t *testing.T) {
 	ran = nil
 	if err := j.Alias(false); err != nil || len(ran) != 1 {
 		t.Fatalf("%v %v", err, ran)
+	}
+}
+
+func TestInAContainerTheLineIsAddedFromInside(t *testing.T) {
+	var ran []string
+	s := Server{Rspamd: []string{"docker", "exec", "rspamd-1"}, LocalInside: "/etc/rspamd/rspamd.local.lua",
+		Run: func(name string, args ...string) ([]byte, error) {
+			ran = append([]string{name}, args...)
+			return []byte("added\n"), nil
+		}}
+	added, err := s.Load("the line")
+	if err != nil || !added {
+		t.Fatal(added, err)
+	}
+	if ran[0] != "docker" || ran[2] != "rspamd-1" || ran[len(ran)-2] != "the line" || ran[len(ran)-1] != s.LocalInside {
+		t.Fatalf("%q", ran)
 	}
 }

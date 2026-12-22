@@ -88,12 +88,17 @@ type Drafts struct {
 	RspamdDir string `yaml:"rspamd_dir"`
 }
 
-func (d *Drafts) complete(rspamdJail string) error {
+func (d *Drafts) complete(config Config) error {
 	if !strings.Contains(d.Mailbox, "@") {
 		return errors.New("the mailbox of the drafts has to be an address")
 	}
 	if d.RspamdDir == "" {
-		d.RspamdDir = jails + "/" + rspamdJail + "/root/usr/local/etc/rspamd"
+		// The container of Rspamd reads the maps of Postfix: the rule goes beside them.
+		if config.Variant == "docker" {
+			d.RspamdDir = config.MapsDir
+		} else {
+			d.RspamdDir = jails + "/" + config.RspamdJail + "/root/usr/local/etc/rspamd"
+		}
 	}
 	return nil
 }
@@ -309,25 +314,45 @@ func (t Tasks) Drafts(ctx context.Context) (string, error) {
 		if section == nil {
 			return "", false, errors.New("drafts needs the drafts section of the configuration, with its mailbox")
 		}
-		if t.Config.Variant != "jails" {
-			return "", false, errors.New("drafts only knows how to apply its maps with jails")
-		}
-		doveadm, err := t.doveadm()
-		if err != nil {
+		var doveadm mailbox.Doveadm
+		var err error
+		if t.Config.Variant == "docker" && len(t.Config.Doveadm) == 0 {
+			// Not in the configuration, where it would turn `usage` on too.
+			command := append(t.Config.In("dovecot"), "doveadm")
+			doveadm = func(args ...string) ([]byte, error) {
+				return t.Output(command[0], append(command[1:len(command):len(command)], args...)...)
+			}
+		} else if doveadm, err = t.doveadm(); err != nil {
 			return "", false, err
 		}
-		server := drafts.Jails{Run: t.Output, Postfix: t.Config.Jail, Rspamd: t.Config.RspamdJail,
-			MapsDir: t.Config.MapsDir, JailMapsDir: t.Config.JailMapsDir}
+		server := t.draftsServer(section)
 		result, err := drafts.Collector{API: t.API, Doveadm: doveadm, Mailbox: section.Mailbox,
-			RspamdDir: section.RspamdDir, PostfixMap: filepath.Join(t.Config.MapsDir, drafts.AliasMap),
+			RspamdDir: section.RspamdDir, RspamdInside: server.RulesInside, PostfixMap: filepath.Join(t.Config.MapsDir, drafts.AliasMap),
 			SealFile: filepath.Join(t.Config.StateDir, "drafts.seal"), DryRun: t.DryRun, Log: t.Log,
-			ReloadRules: server.ReloadRules, Alias: server.Alias,
+			Load: server.Load, ReloadRules: server.ReloadRules, Alias: server.Alias,
 		}.Run(ctx)
 		if t.DryRun {
 			return fmt.Sprintf("dry run: %d addresses to accept", result.Addresses), false, err
 		}
 		return fmt.Sprintf("%d addresses, %d drafts deposited, %d messages thrown away", result.Addresses, result.Deposited, result.Discarded), true, err
 	})
+}
+
+// draftsServer is how the rule and the map of the drafts reach the services of this variant.
+func (t Tasks) draftsServer(section *Drafts) drafts.Server {
+	rspamd := t.Config.In("rspamd")
+	server := drafts.Server{Run: t.Output, Postfix: t.Config.In("postfix"), Rspamd: rspamd,
+		MapsDir: t.Config.MapsDir, RulesDir: section.RspamdDir}
+	if t.Config.Variant == "docker" {
+		server.MapsInside, server.RulesInside = "/etc/postfix/dynamic", "/etc/postfix/dynamic"
+		server.LocalInside = "/etc/rspamd/rspamd.local.lua"
+		// Rspamd is the only process of its container.
+		server.Reload = []string{"/usr/bin/docker", "kill", "--signal", "HUP", t.Config.Container("rspamd")}
+		return server
+	}
+	server.MapsInside, server.RulesInside = t.Config.JailMapsDir, "/usr/local/etc/rspamd"
+	server.Reload = append(rspamd[:len(rspamd):len(rspamd)], "service", "rspamd", "reload")
+	return server
 }
 
 // Communications installs the templates of the notices that Postfix sends. Only what Dymmer says is ok and the

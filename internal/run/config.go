@@ -12,10 +12,14 @@ import (
 
 // Config says where the files of this host are and how they are applied.
 type Config struct {
-	Variant   string `yaml:"variant"`
-	APIURL    string `yaml:"api_url"`
-	UsersFile string `yaml:"users_file"`
-	MapsDir   string `yaml:"maps_dir"`
+	Variant string `yaml:"variant"`
+	APIURL  string `yaml:"api_url"`
+	// Project and VolumesDir are only of `docker`: the Compose project of the mail stack, whose containers are
+	// `<project>-<service>-1`, and where Docker keeps its volumes. The plugin runs on their host.
+	Project    string `yaml:"project"`
+	VolumesDir string `yaml:"volumes_dir"`
+	UsersFile  string `yaml:"users_file"`
+	MapsDir    string `yaml:"maps_dir"`
 	// DovecotJail is only of `jails`.
 	DovecotJail string `yaml:"dovecot_jail"`
 	// Doveadm is how to run it, and MailRoot where the mail is: for `usage`, `retention` and `purge-storages`.
@@ -60,18 +64,45 @@ type Config struct {
 // jails is where the jails of Bastille are.
 const jails = "/usr/local/bastille/jails"
 
+const (
+	composeProject = "dymmer-mail"
+	dockerVolumes  = "/var/lib/docker/volumes"
+)
+
+// volume is where a volume of the Compose stack is in its host.
+func (c Config) volume(name string) string {
+	return c.VolumesDir + "/" + c.Project + "_" + name + "/_data"
+}
+
+// In is how a command is run inside the service of the mail that is asked for: its jail or its container.
+func (c Config) In(service string) []string {
+	if c.Variant == "docker" {
+		return []string{"/usr/bin/docker", "exec", c.Container(service)}
+	}
+	jail := map[string]string{"postfix": c.Jail, "dovecot": c.DovecotJail, "rspamd": c.RspamdJail}[service]
+	return []string{"/usr/sbin/jexec", jail}
+}
+
+// Container is the name of the container of a service.
+func (c Config) Container(service string) string { return c.Project + "-" + service + "-1" }
+
 // Defaults are the places of the Compose stack of the `mail` repository and of the Bastille jails.
 func Defaults(variant string) (Config, error) {
+	return defaults(variant, composeProject, dockerVolumes)
+}
+
+func defaults(variant, project, volumes string) (Config, error) {
 	config := Config{Variant: variant, APIURL: "https://dymmer.com"}
 	switch variant {
 	case "docker":
-		config.UsersFile = "/dovecot-users/users"
-		config.MapsDir = "/etc/postfix/dynamic"
-		config.MailRoot = "/mail"
-		config.DKIMDir = "/var/lib/rspamd/dkim"
+		config.Project, config.VolumesDir = project, volumes
+		config.UsersFile = config.volume("dovecot-users") + "/users"
+		config.MapsDir = config.volume("postfix-dynamic")
+		config.MailRoot = config.volume("mail")
+		config.DKIMDir = config.volume("dkim")
 		config.DKIMUID, config.DKIMGID = 11333, 11333
-		config.PauseFile = "/run/sync/paused"
-		config.StateDir = "/run/sync/dym-mailserver"
+		config.StateDir = "/var/lib/dym-mailserver"
+		config.PauseFile = config.StateDir + "/paused"
 	case "jails":
 		config.UsersFile = jails + "/dovecot/root/usr/local/etc/dovecot/users"
 		config.MapsDir = jails + "/postfix/root/usr/local/etc/postfix"
@@ -99,16 +130,18 @@ func Load(path, variant string) (Config, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Config{}, err
 	}
-	var given struct {
+	given := struct {
 		Variant string `yaml:"variant"`
-	}
+		Project string `yaml:"project"`
+		Volumes string `yaml:"volumes_dir"`
+	}{Project: composeProject, Volumes: dockerVolumes}
 	if err := yaml.Unmarshal(content, &given); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if given.Variant != "" {
 		variant = given.Variant
 	}
-	config, err := Defaults(variant)
+	config, err := defaults(variant, given.Project, given.Volumes)
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -141,7 +174,7 @@ func Load(path, variant string) (Config, error) {
 		}
 	}
 	if d := config.Drafts; d != nil {
-		if err := d.complete(config.RspamdJail); err != nil {
+		if err := d.complete(config); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}
