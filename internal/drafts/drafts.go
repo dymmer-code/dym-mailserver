@@ -1,7 +1,7 @@
 // Package drafts turns an email into the draft of a campaign (backlog dymmer #567). Dymmer says which secret address
-// each audience has and who may write to it. That is written for Rspamd, which refuses anything else while the mail is
-// being sent, and for Postfix, which delivers what is accepted to one mailbox. From there it is handed to Dymmer and
-// removed.
+// each audience has and who may write to it. All the configuration of the mail server for it is written from here: the
+// rule of Rspamd, which refuses anything else while the mail is being sent, and the map of Postfix, which delivers what
+// is accepted to one mailbox. From there it is handed to Dymmer and removed.
 //
 // Rspamd marks what it accepts with a seal only the two of us know: should it be down and Postfix take a message
 // unchecked, it is thrown away here.
@@ -47,12 +47,13 @@ type Collector struct {
 	Doveadm mailbox.Doveadm
 	// Mailbox receives what Rspamd accepted.
 	Mailbox string
-	// RspamdMap is read by the rule of Rspamd, PostfixMap is compiled by Postfix.
-	RspamdMap, PostfixMap, SealFile string
-	// Apply compiles the map of Postfix and reloads it.
-	Apply  func() error
-	DryRun bool
-	Log    func(string)
+	// RspamdDir is the configuration of Rspamd, where the rule and its map go; PostfixMap is compiled by Postfix.
+	RspamdDir, PostfixMap, SealFile string
+	// ReloadRules has Rspamd read its rules again; Alias has Postfix deliver what its map says.
+	ReloadRules func() error
+	Alias       func(changed bool) error
+	DryRun      bool
+	Log         func(string)
 }
 
 // Result is what a run did.
@@ -123,27 +124,19 @@ func (c Collector) configure(ctx context.Context, seal string) (int, error) {
 		return len(addresses), nil
 	}
 
-	// Postfix first takes what Rspamd already knows how to judge.
-	if changed(c.RspamdMap, rules.String()) {
-		if err := files.Replace(c.RspamdMap, rules.String(), 0o644); err != nil {
-			return 0, err
-		}
+	// Rspamd judges before Postfix delivers.
+	if err := c.installRule(rules.String()); err != nil {
+		return 0, err
 	}
-	if changed(c.PostfixMap, aliases.String()) {
-		if err := files.Replace(c.PostfixMap, aliases.String(), 0o644); err != nil {
-			return 0, err
-		}
-		if err := c.Apply(); err != nil {
-			// Written again, and applied, the next time
-			return 0, errors.Join(err, os.Remove(c.PostfixMap))
-		}
+	changed, err := files.Update(c.PostfixMap, aliases.String(), 0o644)
+	if err != nil {
+		return 0, err
+	}
+	if err := c.Alias(changed); err != nil {
+		// Written again, and applied, the next time
+		return 0, errors.Join(err, os.Remove(c.PostfixMap))
 	}
 	return len(addresses), nil
-}
-
-func changed(path, content string) bool {
-	current, err := os.ReadFile(path)
-	return err != nil || string(current) != content
 }
 
 func (c Collector) collect(ctx context.Context, seal string, result *Result) error {

@@ -182,7 +182,7 @@ Only on the server that holds the mailbox for them, with jails, and only with th
 ```yaml
 drafts:
   mailbox: drafts@example.com   # an existing mailbox of this server, for nothing else
-  # rspamd_map: /usr/local/bastille/jails/rspamd/root/usr/local/etc/rspamd/newsletter_drafts.map
+  # rspamd_dir: /usr/local/bastille/jails/rspamd/root/usr/local/etc/rspamd
 ```
 
 ```sh
@@ -191,16 +191,18 @@ dym mailserver drafts
 ```
 
 Each audience of a newsletter has a secret address (`draft+<16 hex>@domain`) and the identities that may write to it,
-both chosen in Dymmer. Every run writes them again, so a change made by hand does not last, and an answer that is not
-valid leaves the files as they were:
+both chosen in Dymmer. This section is all there is to set up: every run writes the whole configuration of the mail
+server for it, so a change made by hand does not last, and an answer that is not valid leaves it as it was.
 
-- `rspamd_map`, for the rule of Rspamd that refuses, while the mail is being sent, what is not signed in as one of
-  those identities, has another From, carries attachments or embedded images, or is over 512 KB.
-- `newsletter_drafts`, beside the other maps of Postfix, which delivers those addresses to the mailbox.
+- In Rspamd, the rule `newsletter-drafts.lua`, its map `newsletter_drafts.map` and the line of `rspamd.local.lua` that
+  loads it. It refuses, while the mail is being sent, what is not signed in as one of those identities, has another
+  From or another recipient, carries attachments or embedded images, or is over 512 KB. A rule that `configtest` does
+  not accept is taken away.
+- In Postfix, the map `newsletter_drafts`, which delivers those addresses to the mailbox, added to
+  `virtual_alias_maps`.
 
-The rule and the line of Postfix that reads the map are the configuration of the server. What arrives in the mailbox
-becomes a draft in Dymmer and is removed; it stays while Dymmer cannot be reached. Rspamd marks what it accepts with a
-seal kept in the state directory: a message without it (Rspamd was down) is thrown away.
+What arrives in the mailbox becomes a draft in Dymmer and is removed; it stays while Dymmer cannot be reached. Rspamd
+marks what it accepts with a seal kept in the state directory: a message without it (Rspamd was down) is thrown away.
 
 ## Notices
 

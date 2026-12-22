@@ -84,18 +84,16 @@ type Newsletters struct {
 type Drafts struct {
 	// Mailbox receives what Rspamd accepted.
 	Mailbox string `yaml:"mailbox"`
-	// RspamdMap is where the rule of Rspamd reads the addresses and their writers, as the host sees it.
-	RspamdMap string `yaml:"rspamd_map"`
+	// RspamdDir is the configuration of Rspamd, as the host sees it.
+	RspamdDir string `yaml:"rspamd_dir"`
 }
 
-const draftsMap = "newsletter_drafts"
-
-func (d *Drafts) complete() error {
+func (d *Drafts) complete(rspamdJail string) error {
 	if !strings.Contains(d.Mailbox, "@") {
 		return errors.New("the mailbox of the drafts has to be an address")
 	}
-	if d.RspamdMap == "" {
-		d.RspamdMap = jails + "/rspamd/root/usr/local/etc/rspamd/newsletter_drafts.map"
+	if d.RspamdDir == "" {
+		d.RspamdDir = jails + "/" + rspamdJail + "/root/usr/local/etc/rspamd"
 	}
 	return nil
 }
@@ -318,16 +316,12 @@ func (t Tasks) Drafts(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", false, err
 		}
+		server := drafts.Jails{Run: t.Output, Postfix: t.Config.Jail, Rspamd: t.Config.RspamdJail,
+			MapsDir: t.Config.MapsDir, JailMapsDir: t.Config.JailMapsDir}
 		result, err := drafts.Collector{API: t.API, Doveadm: doveadm, Mailbox: section.Mailbox,
-			RspamdMap: section.RspamdMap, PostfixMap: filepath.Join(t.Config.MapsDir, draftsMap),
+			RspamdDir: section.RspamdDir, PostfixMap: filepath.Join(t.Config.MapsDir, drafts.AliasMap),
 			SealFile: filepath.Join(t.Config.StateDir, "drafts.seal"), DryRun: t.DryRun, Log: t.Log,
-			Apply: func() error {
-				if _, err := t.Output("bastille", "cmd", t.Config.Jail, "postmap", "hash:"+t.Config.JailMapsDir+"/"+draftsMap); err != nil {
-					return fmt.Errorf("postmap of %s: %w", draftsMap, err)
-				}
-				_, err := t.Output("bastille", "service", t.Config.Jail, "postfix", "reload")
-				return err
-			},
+			ReloadRules: server.ReloadRules, Alias: server.Alias,
 		}.Run(ctx)
 		if t.DryRun {
 			return fmt.Sprintf("dry run: %d addresses to accept", result.Addresses), false, err

@@ -141,7 +141,7 @@ func Load(path, variant string) (Config, error) {
 		}
 	}
 	if d := config.Drafts; d != nil {
-		if err := d.complete(); err != nil {
+		if err := d.complete(config.RspamdJail); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
 	}

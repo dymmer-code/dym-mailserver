@@ -53,10 +53,20 @@ func (d *doveadm) run(args ...string) ([]byte, error) {
 
 func setup(t *testing.T, a *api, d *doveadm) (Collector, *int) {
 	dir := t.TempDir()
+	rspamd := filepath.Join(dir, "rspamd")
+	if err := os.Mkdir(rspamd, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	applied := 0
 	return Collector{API: a, Doveadm: d.run, Mailbox: "drafts@example.net",
-		RspamdMap: filepath.Join(dir, "rspamd.map"), PostfixMap: filepath.Join(dir, "newsletter_drafts"),
-		SealFile: filepath.Join(dir, "seal"), Apply: func() error { applied++; return nil },
+		RspamdDir: rspamd, PostfixMap: filepath.Join(dir, "newsletter_drafts"),
+		SealFile: filepath.Join(dir, "seal"), ReloadRules: func() error { return nil },
+		Alias: func(changed bool) error {
+			if changed {
+				applied++
+			}
+			return nil
+		},
 		Log: func(string) {}}, &applied
 }
 
@@ -87,7 +97,7 @@ func TestWritesWhatTheServerHasToAccept(t *testing.T) {
 	}
 	seal := strings.TrimSpace(read(t, c.SealFile))
 	want := "seal " + seal + "\ncollector drafts@example.net\n" + address + " ann@example.com,bob@example.com\n"
-	if got := read(t, c.RspamdMap); got != want || len(seal) != 32 {
+	if got := read(t, filepath.Join(c.RspamdDir, "newsletter_drafts.map")); got != want || len(seal) != 32 {
 		t.Fatalf("rspamd map %q", got)
 	}
 	if got := read(t, c.PostfixMap); got != address+"\tdrafts@example.net\n" {
@@ -104,7 +114,8 @@ func TestKeepsTheLastValidConfiguration(t *testing.T) {
 	if _, err := c.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	before := read(t, c.RspamdMap)
+	mapFile := filepath.Join(c.RspamdDir, "newsletter_drafts.map")
+	before := read(t, mapFile)
 	for _, bad := range []dymmer.DraftAddress{
 		{Address: "ann@example.com", Senders: []string{"ann@example.com"}},
 		{Address: address, Senders: []string{"a b@example.com"}},
@@ -114,7 +125,7 @@ func TestKeepsTheLastValidConfiguration(t *testing.T) {
 		if _, err := c.Run(context.Background()); err == nil {
 			t.Fatalf("%+v was accepted", bad)
 		}
-		if read(t, c.RspamdMap) != before {
+		if read(t, mapFile) != before {
 			t.Fatal("the files changed")
 		}
 	}
@@ -168,7 +179,78 @@ func TestDryRunTouchesNothing(t *testing.T) {
 	if _, err := c.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(c.RspamdMap); err == nil || *applied != 0 || len(d.expunged) != 0 {
+	if entries, _ := os.ReadDir(c.RspamdDir); len(entries) != 0 || *applied != 0 || len(d.expunged) != 0 {
 		t.Fatal("something was touched")
+	}
+}
+
+func TestInstallsTheRuleAndKeepsItLoaded(t *testing.T) {
+	c, _ := setup(t, &api{}, &doveadm{})
+	reloads := 0
+	c.ReloadRules = func() error { reloads++; return nil }
+	local := filepath.Join(c.RspamdDir, "rspamd.local.lua")
+	if err := os.WriteFile(local, []byte("-- another rule\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := c.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := read(t, filepath.Join(c.RspamdDir, "newsletter-drafts.lua"))
+	if !strings.Contains(rule, "NEWSLETTER_DRAFT") || reloads != 1 {
+		t.Fatalf("reloads %d", reloads)
+	}
+	if got := read(t, local); got != loader+"\n-- another rule\n" {
+		t.Fatalf("local rules %q", got)
+	}
+	// Whoever replaces the local rules gets the line back
+	if err := os.WriteFile(local, []byte("-- replaced\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Run(context.Background()); err != nil || reloads != 2 || !strings.HasPrefix(read(t, local), loader) {
+		t.Fatalf("%v, reloads %d", err, reloads)
+	}
+}
+
+func TestARuleThatIsRefusedIsTakenAwayAndNothingIsDelivered(t *testing.T) {
+	a := &api{addresses: []dymmer.DraftAddress{{Address: address, Senders: []string{"ann@example.com"}}}}
+	c, applied := setup(t, a, &doveadm{})
+	c.ReloadRules = func() error { return errors.New("syntax error") }
+	if _, err := c.Run(context.Background()); err == nil || *applied != 0 {
+		t.Fatalf("%v, applied %d", err, *applied)
+	}
+	if _, err := os.Stat(filepath.Join(c.RspamdDir, "newsletter-drafts.lua")); err == nil {
+		t.Fatal("the rule stayed")
+	}
+}
+
+func TestAliasAddsTheMapOfPostfixOnce(t *testing.T) {
+	dir := t.TempDir()
+	value := "hash:/etc/postfix/virtual_alias_maps"
+	var ran []string
+	j := Jails{Postfix: "postfix", Rspamd: "rspamd", MapsDir: dir, JailMapsDir: "/etc/postfix",
+		Run: func(name string, args ...string) ([]byte, error) {
+			line := strings.Join(args, " ")
+			ran = append(ran, line)
+			switch {
+			case strings.Contains(line, "postconf -h"):
+				return []byte(value + "\n"), nil
+			case strings.Contains(line, "postconf -e"):
+				value = strings.TrimPrefix(args[len(args)-1], "virtual_alias_maps = ")
+			case strings.Contains(line, "postmap"):
+				return nil, os.WriteFile(filepath.Join(dir, "newsletter_drafts.db"), nil, 0o644)
+			}
+			return nil, nil
+		}}
+	if err := j.Alias(true); err != nil {
+		t.Fatal(err)
+	}
+	if value != "hash:/etc/postfix/virtual_alias_maps, hash:/etc/postfix/newsletter_drafts" || len(ran) != 4 {
+		t.Fatalf("%q %v", value, ran)
+	}
+	ran = nil
+	if err := j.Alias(false); err != nil || len(ran) != 1 {
+		t.Fatalf("%v %v", err, ran)
 	}
 }
