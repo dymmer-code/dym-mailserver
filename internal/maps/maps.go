@@ -19,6 +19,27 @@ const (
 	SenderMaps     = "sender_login_maps"
 )
 
+// Collector is the mailbox the plugin keeps for itself when none is given: the drafts of the campaigns written by
+// email arrive there. `.internal` is nobody's domain, and no password matches its hash.
+const Collector = "drafts@collector.internal"
+
+const (
+	collectorDomain = "collector.internal"
+	collectorUser   = Collector + ":!::::/mail/" + collectorDomain + "/drafts::\n"
+)
+
+// AddCollector gives the server the mailbox of Collector.
+func AddCollector(files map[string]string) {
+	files[Users] += collectorUser
+	files[MailboxDomains] += collectorDomain + "\tOK\n"
+	files[MailboxMaps] += Collector + "\tOK\n"
+}
+
+// WithoutCollector is the users file without that mailbox, which is nobody's account.
+func WithoutCollector(users string) string {
+	return strings.Replace(users, collectorUser, "", 1)
+}
+
 // PostfixMaps are the files Postfix compiles.
 var PostfixMaps = []string{MailboxDomains, MailboxMaps, AliasMaps, SenderMaps}
 

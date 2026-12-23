@@ -193,7 +193,10 @@ func (s Syncer) identities(ctx context.Context, domains []string) (Result, error
 	if err != nil && !os.IsNotExist(err) {
 		return Result{}, err
 	}
-	if result.Users == 0 && rows(string(previous)) > 0 {
+	if s.Config.Drafts != nil && s.Config.Drafts.Mailbox == maps.Collector {
+		maps.AddCollector(files)
+	}
+	if result.Users == 0 && rows(maps.WithoutCollector(string(previous))) > 0 {
 		return Result{}, errors.New("refusing to replace a users file that has users with an empty one")
 	}
 

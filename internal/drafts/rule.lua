@@ -59,6 +59,13 @@ local function judge(task)
   end
 
   if not address then
+    -- What a draft is delivered to is not an address to write to.
+    local collector = drafts:get_key('collector')
+    for _, recipient in ipairs(recipients) do
+      if collector and (recipient.addr or ''):lower() == collector then
+        task:set_pre_result('reject', 'This mailbox does not take mail', SYMBOL)
+      end
+    end
     return
   end
 

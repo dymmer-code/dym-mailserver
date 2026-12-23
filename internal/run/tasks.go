@@ -18,6 +18,7 @@ import (
 	"github.com/dymmer-code/dym-mailserver/internal/dymmer"
 	"github.com/dymmer-code/dym-mailserver/internal/learning"
 	"github.com/dymmer-code/dym-mailserver/internal/mailbox"
+	"github.com/dymmer-code/dym-mailserver/internal/maps"
 	"github.com/dymmer-code/dym-mailserver/internal/newsletters"
 )
 
@@ -89,6 +90,9 @@ type Drafts struct {
 }
 
 func (d *Drafts) complete(config Config) error {
+	if d.Mailbox == "" {
+		d.Mailbox = maps.Collector
+	}
 	if !strings.Contains(d.Mailbox, "@") {
 		return errors.New("the mailbox of the drafts has to be an address")
 	}

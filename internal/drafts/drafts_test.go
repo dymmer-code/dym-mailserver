@@ -287,3 +287,9 @@ func TestTheRuleRunsBeforeTheAliasesOfRspamd(t *testing.T) {
 		t.Fatal("the rule does not run first")
 	}
 }
+
+func TestTheRuleRefusesWhatIsSentStraightToTheCollector(t *testing.T) {
+	if !strings.Contains(rule, "task:set_pre_result('reject', 'This mailbox does not take mail', SYMBOL)") {
+		t.Fatal("anybody can write to the collector")
+	}
+}

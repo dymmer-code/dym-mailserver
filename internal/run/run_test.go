@@ -361,3 +361,59 @@ func TestImportOnlyForADomainOfThisServer(t *testing.T) {
 		t.Fatal("not installed")
 	}
 }
+
+func TestTheServerHasItsOwnMailboxForTheDrafts(t *testing.T) {
+	h := newHost(t, "docker")
+	h.config.Drafts = &Drafts{Mailbox: maps.Collector}
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	// No password hash can match "!": nobody signs in as it.
+	if !strings.Contains(h.users(), "\ndrafts@collector.internal:!::::/mail/collector.internal/drafts::\n") {
+		t.Fatalf("users: %q", h.users())
+	}
+	if h.mapFile(maps.MailboxDomains) != "one.test\tOK\ncollector.internal\tOK\n" ||
+		!strings.Contains(h.mapFile(maps.MailboxMaps), "drafts@collector.internal\tOK\n") {
+		t.Fatalf("maps: %q %q", h.mapFile(maps.MailboxDomains), h.mapFile(maps.MailboxMaps))
+	}
+
+	// The collector alone does not stop, nor allow, the emptying of the real users.
+	before := h.users()
+	h.source.ids["one.test"] = nil
+	if _, err := h.run(false); err == nil || h.users() != before {
+		t.Fatalf("emptied: %v", err)
+	}
+}
+
+func TestAServerWithOnlyTheCollectorCanBeSyncedAgain(t *testing.T) {
+	h := newHost(t, "docker")
+	h.config.Drafts = &Drafts{Mailbox: maps.Collector}
+	h.source.ids["one.test"] = nil
+	for range 2 {
+		if _, err := h.run(false); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAMailboxOfDymmerForTheDraftsAddsNothing(t *testing.T) {
+	h := newHost(t, "docker")
+	h.config.Drafts = &Drafts{Mailbox: "drafts@one.test"}
+	if _, err := h.run(false); err != nil || strings.Contains(h.users(), "collector.internal") {
+		t.Fatal(err)
+	}
+}
+
+func TestTheDraftsNeedNoMailbox(t *testing.T) {
+	config, err := Defaults("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Drafts{}
+	if err := d.complete(config); err != nil || d.Mailbox != maps.Collector {
+		t.Fatalf("%q %v", d.Mailbox, err)
+	}
+	if (&Drafts{Mailbox: "nobody"}).complete(config) == nil {
+		t.Fatal("a mailbox that is not an address")
+	}
+}

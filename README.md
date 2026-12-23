@@ -11,7 +11,7 @@ It needs a `dym` with plugins, and the host registered as a mail server (`dym ho
 secret of the profile where `dym` finds it.
 
 ```sh
-dym plugin install dym-mailserver_0.4.2_linux_amd64.tar.gz
+dym plugin install dym-mailserver_0.4.3_linux_amd64.tar.gz
 dym mailserver sync --dry-run
 dym mailserver sync
 dym mailserver status      # exit code 1 if the last run failed
@@ -186,7 +186,8 @@ Only on the server that holds the mailbox for them, and only with this section:
 
 ```yaml
 drafts:
-  mailbox: drafts@example.com   # an existing mailbox of this server, for nothing else
+  # mailbox: where what is accepted is kept until it is taken. Without it the plugin keeps its own,
+  #          drafts@collector.internal, which nobody can sign in to or write to
   # rspamd_dir: where the rule goes; the configuration of Rspamd in `jails`, `maps_dir` in `docker`
 ```
 
