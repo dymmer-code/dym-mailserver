@@ -280,3 +280,10 @@ func TestInAContainerTheLineIsAddedFromInside(t *testing.T) {
 func from(address string) []dymmer.DraftSender {
 	return []dymmer.DraftSender{{Address: address, Logins: []string{address}}}
 }
+
+func TestTheRuleRunsBeforeTheAliasesOfRspamd(t *testing.T) {
+	// Its `aliases` prefilter (top + 1) drops the `+code` of the recipients.
+	if !strings.Contains(rule, "priority = require('lua_util').symbols_priorities.top + 2,") {
+		t.Fatal("the rule does not run first")
+	}
+}

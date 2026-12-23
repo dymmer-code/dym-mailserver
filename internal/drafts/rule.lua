@@ -110,9 +110,11 @@ local function judge(task)
   task:set_pre_result('no action', 'draft of a campaign', SYMBOL)
 end
 
+-- Before anything else: the `aliases` module of Rspamd, a prefilter too, rewrites `draft+<code>@` to `draft@`, and
+-- the secret address would be gone.
 rspamd_config:register_symbol({
   name = SYMBOL,
   type = 'prefilter',
-  priority = 10,
+  priority = require('lua_util').symbols_priorities.top + 2,
   callback = judge,
 })
