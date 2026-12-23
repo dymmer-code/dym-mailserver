@@ -1,9 +1,9 @@
 -- Campaigns written by email (backlog dymmer #567): what is sent to the secret address of an audience is judged here,
 -- while it is being sent, so that nothing that does not belong is ever stored.
 --
--- The plugin of dym keeps the map: `seal <secret>`, `collector <mailbox>` and `<address> <writer>,<writer>`. A message
--- is accepted when it is signed in as one of the writers of the address, its From is that same address, it has no
--- other recipient, no attachment nor embedded image and no more than 512 KB. What is accepted gets the address, the
+-- The plugin of dym keeps the map: `seal <secret>`, `collector <mailbox>` and `<address> <from>:<login>,...`. A message
+-- is accepted when its From is one of the writers of the address and it is signed in with a login that can send as
+-- it, it has no other recipient, no attachment nor embedded image and no more than 512 KB. What is accepted gets the address, the
 -- writer and the seal in headers; the plugin throws away what reaches the mailbox without the seal.
 local MAP = '@MAP@'
 local SYMBOL = 'NEWSLETTER_DRAFT'
@@ -21,9 +21,10 @@ local function is_draft(address)
   return token ~= nil and #token == 16
 end
 
-local function writer_of(list, user)
+-- Whether this pair of From and login is in the list.
+local function writer_of(list, pair)
   for writer in (list or ''):gmatch('[^,%s]+') do
-    if writer == user then
+    if writer == pair then
       return true
     end
   end
@@ -78,11 +79,12 @@ local function judge(task)
   local writers = drafts:get_key(address)
   local user = (task:get_user() or ''):lower()
   local from = task:get_from('mime')
-  if not writers or not writer_of(writers, user) then
-    return refuse('This address does not accept drafts from you')
+  if not from or #from ~= 1 then
+    return refuse('A draft needs a single From address')
   end
-  if not from or #from ~= 1 or (from[1].addr or ''):lower() ~= user then
-    return refuse('The From address has to be the one you are signed in with')
+  local sender = (from[1].addr or ''):lower()
+  if not writers or user == '' or not writer_of(writers, sender .. ':' .. user) then
+    return refuse('This address does not accept drafts from you')
   end
   if task:get_size() > MAX_SIZE then
     return refuse('A draft cannot be bigger than 512 KB')
@@ -100,7 +102,7 @@ local function judge(task)
     remove_headers = remove,
     add_headers = {
       ['X-Dymmer-Draft-Address'] = address,
-      ['X-Dymmer-Draft-Sender'] = user,
+      ['X-Dymmer-Draft-Sender'] = sender,
       ['X-Dymmer-Draft-Seal'] = seal,
     },
   })

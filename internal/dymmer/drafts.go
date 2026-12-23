@@ -9,10 +9,16 @@ import (
 
 const draftsPath = "/internal/v1/mail_servers/newsletter_drafts"
 
-// DraftAddress is the secret address of an audience and who may write to it.
+// DraftAddress is the secret address of an audience and the addresses it may be written from.
 type DraftAddress struct {
+	Address string        `json:"address"`
+	Senders []DraftSender `json:"senders"`
+}
+
+// DraftSender is an address that may write, and who can sign in to send as it.
+type DraftSender struct {
 	Address string   `json:"address"`
-	Senders []string `json:"senders"`
+	Logins  []string `json:"logins"`
 }
 
 // Draft is an email that becomes the draft of a campaign.

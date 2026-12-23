@@ -89,7 +89,7 @@ const alternative = "Content-Type: multipart/alternative; boundary=b\r\n\r\n" +
 	"--b\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\nPHA+SG9sYTwvcD4=\r\n--b--\r\n"
 
 func TestWritesWhatTheServerHasToAccept(t *testing.T) {
-	a := &api{addresses: []dymmer.DraftAddress{{Address: address, Senders: []string{"ann@example.com", "bob@example.com"}}}}
+	a := &api{addresses: []dymmer.DraftAddress{{Address: address, Senders: []dymmer.DraftSender{{Address: "ann@example.com", Logins: []string{"ann@example.com"}}, {Address: "news@example.com", Logins: []string{"ann@example.com", "bob@example.com"}}}}}}
 	c, applied := setup(t, a, &doveadm{})
 	for range 2 {
 		if _, err := c.Run(context.Background()); err != nil {
@@ -97,7 +97,7 @@ func TestWritesWhatTheServerHasToAccept(t *testing.T) {
 		}
 	}
 	seal := strings.TrimSpace(read(t, c.SealFile))
-	want := "seal " + seal + "\ncollector drafts@example.net\n" + address + " ann@example.com,bob@example.com\n"
+	want := "seal " + seal + "\ncollector drafts@example.net\n" + address + " ann@example.com:ann@example.com,news@example.com:ann@example.com,news@example.com:bob@example.com\n"
 	if got := read(t, filepath.Join(c.RspamdDir, "newsletter_drafts.map")); got != want || len(seal) != 32 {
 		t.Fatalf("rspamd map %q", got)
 	}
@@ -110,7 +110,7 @@ func TestWritesWhatTheServerHasToAccept(t *testing.T) {
 }
 
 func TestKeepsTheLastValidConfiguration(t *testing.T) {
-	a := &api{addresses: []dymmer.DraftAddress{{Address: address, Senders: []string{"ann@example.com"}}}}
+	a := &api{addresses: []dymmer.DraftAddress{{Address: address, Senders: from("ann@example.com")}}}
 	c, _ := setup(t, a, &doveadm{})
 	if _, err := c.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -118,9 +118,10 @@ func TestKeepsTheLastValidConfiguration(t *testing.T) {
 	mapFile := filepath.Join(c.RspamdDir, "newsletter_drafts.map")
 	before := read(t, mapFile)
 	for _, bad := range []dymmer.DraftAddress{
-		{Address: "ann@example.com", Senders: []string{"ann@example.com"}},
-		{Address: address, Senders: []string{"a b@example.com"}},
-		{Address: address, Senders: []string{"x@example.com\nseal 1"}},
+		{Address: "ann@example.com", Senders: from("ann@example.com")},
+		{Address: address, Senders: []dymmer.DraftSender{{Address: "ann@example.com"}}},
+		{Address: address, Senders: from("a b@example.com")},
+		{Address: address, Senders: []dymmer.DraftSender{{Address: "x@example.com", Logins: []string{"x@example.com\nseal 1"}}}},
 	} {
 		a.addresses = []dymmer.DraftAddress{bad}
 		if _, err := c.Run(context.Background()); err == nil {
@@ -219,7 +220,7 @@ func TestInstallsTheRuleAndKeepsItLoaded(t *testing.T) {
 }
 
 func TestARuleThatIsRefusedIsTakenAwayAndNothingIsDelivered(t *testing.T) {
-	a := &api{addresses: []dymmer.DraftAddress{{Address: address, Senders: []string{"ann@example.com"}}}}
+	a := &api{addresses: []dymmer.DraftAddress{{Address: address, Senders: from("ann@example.com")}}}
 	c, applied := setup(t, a, &doveadm{})
 	c.ReloadRules = func() error { return errors.New("syntax error") }
 	if _, err := c.Run(context.Background()); err == nil || *applied != 0 {
@@ -274,4 +275,8 @@ func TestInAContainerTheLineIsAddedFromInside(t *testing.T) {
 	if ran[0] != "docker" || ran[2] != "rspamd-1" || ran[len(ran)-2] != "the line" || ran[len(ran)-1] != s.LocalInside {
 		t.Fatalf("%q", ran)
 	}
+}
+
+func from(address string) []dymmer.DraftSender {
+	return []dymmer.DraftSender{{Address: address, Logins: []string{address}}}
 }

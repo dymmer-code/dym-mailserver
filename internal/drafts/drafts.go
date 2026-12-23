@@ -116,12 +116,20 @@ func (c Collector) configure(ctx context.Context, seal string) (int, error) {
 		if !draftAddress.MatchString(a.Address) || len(a.Senders) == 0 {
 			return 0, errors.New("Dymmer sent an address for drafts that is not valid")
 		}
+		// Each pair of address written from and login allowed to
+		var pairs []string
 		for _, sender := range a.Senders {
-			if !writer.MatchString(sender) {
-				return 0, errors.New("Dymmer sent a writer of drafts that is not an address")
+			if !writer.MatchString(sender.Address) || len(sender.Logins) == 0 {
+				return 0, errors.New("Dymmer sent a writer of drafts that is not valid")
+			}
+			for _, login := range sender.Logins {
+				if !writer.MatchString(login) {
+					return 0, errors.New("Dymmer sent a login of a writer of drafts that is not an address")
+				}
+				pairs = append(pairs, sender.Address+":"+login)
 			}
 		}
-		fmt.Fprintf(&rules, "%s %s\n", a.Address, strings.Join(a.Senders, ","))
+		fmt.Fprintf(&rules, "%s %s\n", a.Address, strings.Join(pairs, ","))
 		fmt.Fprintf(&aliases, "%s\t%s\n", a.Address, c.Mailbox)
 	}
 	if c.DryRun {
