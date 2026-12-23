@@ -11,7 +11,7 @@ It needs a `dym` with plugins, and the host registered as a mail server (`dym ho
 secret of the profile where `dym` finds it.
 
 ```sh
-dym plugin install dym-mailserver_0.4.0_linux_amd64.tar.gz
+dym plugin install dym-mailserver_0.4.1_linux_amd64.tar.gz
 dym mailserver sync --dry-run
 dym mailserver sync
 dym mailserver status      # exit code 1 if the last run failed
