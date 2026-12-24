@@ -111,17 +111,24 @@ func (d *DB) CollectLog(log string) (int, error) {
 	seen := map[string]bool{}
 	active := ""
 	count := 0
-	for _, path := range paths(log) {
-		taken, id, err := d.collectFile(path, path == log, seen)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // a rotation raced the listing: the next run settles it
+	// The rotations are listed before the log itself is read: a rotation in between leaves the previous log under a
+	// name that was not listed. A second look finds it, and only what is missing then is a gap.
+	for range 2 {
+		for _, path := range paths(log) {
+			taken, id, err := d.collectFile(path, path == log, seen)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // a rotation raced the listing: the next look settles it
+			}
+			if err != nil {
+				return count, err
+			}
+			count += taken
+			if path == log && id != "" {
+				active = id
+			}
 		}
-		if err != nil {
-			return count, err
-		}
-		count += taken
-		if path == log && id != "" {
-			active = id
+		if !hadPrevious || previous == "" || seen[previous] {
+			break
 		}
 	}
 	if _, err := os.Stat(log); err != nil {

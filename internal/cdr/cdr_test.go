@@ -231,6 +231,31 @@ func TestCopyTruncateWithTheSameFirstLineIsAGapAndNewEventsAreNotSkipped(t *test
 	}
 }
 
+func TestARotationWhileTheOlderLogsAreReadIsNotAGap(t *testing.T) {
+	f := newFixture(t)
+	f.seed()
+	f.collect()
+	f.write(sent())
+	if err := os.WriteFile(f.log+".1", []byte(line("qmgr", "OLD: removed")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rotated := false
+	f.db.afterLine = func() error {
+		if rotated {
+			return nil
+		}
+		rotated = true
+		if err := os.Rename(f.log, f.log+".0"); err != nil {
+			return err
+		}
+		return os.WriteFile(f.log, []byte(line("qmgr", "NEW: removed")), 0o600)
+	}
+	f.collect()
+	if !rotated || len(f.rows()) != 1 || f.gaps() != 0 {
+		t.Fatal(rotated, len(f.rows()), f.gaps())
+	}
+}
+
 func TestAMissingRotationIsReported(t *testing.T) {
 	f := newFixture(t)
 	f.seed()
