@@ -181,6 +181,9 @@ type CDR struct {
 // Names are the runs whose status is kept.
 var Names = []string{syncName, "usage", "retention", "purge-storages", "dmarc", "newsletters", "drafts", "communications", "learning", "cdr"}
 
+// Statuses are Names and the parts of a run that keep a status of their own.
+var Statuses = append(slices.Clone(Names), certificatesName)
+
 // MailboxAPI is what these runs need of Dymmer.
 type MailboxAPI interface {
 	mailbox.UsageAPI

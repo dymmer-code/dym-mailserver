@@ -216,3 +216,35 @@ func TestNothingRunsInADryRun(t *testing.T) {
 		t.Fatal(err, h.commands)
 	}
 }
+
+func TestAFailedCertificateHasItsOwnStatusAndDoesNotAgeTheSync(t *testing.T) {
+	h, i := withCertificates(t, "docker")
+	i.err = errors.New("rate limited")
+	if _, err := h.run(false); err == nil || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatal(err)
+	}
+	sync, err := ReadStatus(h.config.StateDir, "sync")
+	if err != nil || !sync.OK || sync.LastSuccess == "" {
+		t.Fatal(sync, err)
+	}
+	certificates, err := ReadStatus(h.config.StateDir, "certificates")
+	if err != nil || certificates.OK || certificates.LastSuccess != "" || !strings.Contains(certificates.Message, "rate limited") {
+		t.Fatal(certificates, err)
+	}
+	if _, err := os.Stat(filepath.Join(h.config.StateDir, "sync.last-success")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(h.config.StateDir, "certificates.last-success")); err == nil {
+		t.Fatal("a failure left the marker of the certificates")
+	}
+}
+
+func TestCertificatesThatAreFineLeaveTheirMarker(t *testing.T) {
+	h, _ := withCertificates(t, "docker")
+	if _, err := h.run(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(h.config.StateDir, "certificates.last-success")); err != nil {
+		t.Fatal(err)
+	}
+}

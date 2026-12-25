@@ -45,6 +45,9 @@ type Result struct {
 	DKIM []string
 	// Certificates says what was done for each name that needed something.
 	Certificates []string
+	// What failed of the certificates, and whether they were looked at: they keep their own status.
+	certificatesFailed error
+	certificatesRan    bool
 }
 
 // Status is what is kept of the last run.
@@ -56,10 +59,12 @@ type Status struct {
 }
 
 const (
-	syncName    = "sync"
-	syncLock    = "lock"
-	pendingFile = "apply-pending"
-	marker      = ".generation"
+	syncName = "sync"
+	// certificatesName is the part of a run of sync that keeps its status apart.
+	certificatesName = "certificates"
+	syncLock         = "lock"
+	pendingFile      = "apply-pending"
+	marker           = ".generation"
 )
 
 // Run does one pass and, unless it is a dry run or another one is running, keeps how it went.
@@ -82,7 +87,8 @@ func (s Syncer) Run(ctx context.Context) (Result, error) {
 	result, err := s.pass(ctx)
 	// A run that was stopped by maintenance or by having no domains is not a success: its date must grow old.
 	s.record(result, err)
-	return result, err
+	// A certificate that fails does not make the rest look stopped, nor the other way round.
+	return result, errors.Join(err, result.certificatesFailed)
 }
 
 func (s Syncer) pass(ctx context.Context) (Result, error) {
@@ -112,7 +118,11 @@ func (s Syncer) pass(ctx context.Context) (Result, error) {
 	if errors.Is(failedCertificates, dymmer.ErrMaintenance) {
 		result.Skipped, failedCertificates = dymmer.ErrMaintenance.Error(), nil
 	}
-	return result, errors.Join(failedKeys, err, failedCertificates)
+	result.certificatesFailed, result.certificatesRan = failedCertificates, s.Config.Certificates != nil
+	if s.DryRun {
+		return result, errors.Join(failedKeys, err, failedCertificates)
+	}
+	return result, errors.Join(failedKeys, err)
 }
 
 func (s Syncer) dkimKeys() dkim.Keys {
@@ -295,6 +305,14 @@ func (s Syncer) record(result Result, failure error) {
 		message = result.Skipped
 	}
 	record(s.Config.StateDir, syncName, message, failure, result.Skipped == "")
+	if result.certificatesRan {
+		if result.Skipped != "" {
+			message = result.Skipped
+		} else {
+			message = fmt.Sprintf("%d domains", result.Domains)
+		}
+		record(s.Config.StateDir, certificatesName, message, result.certificatesFailed, result.Skipped == "")
+	}
 }
 
 // record keeps how a run went; the date of the last success only moves with a complete one.

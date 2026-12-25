@@ -229,7 +229,7 @@ func task(config run.Config, secret, name string, dry bool, out, errOut io.Write
 func status(config run.Config, out io.Writer) error {
 	found := false
 	var failed []string
-	for _, name := range run.Names {
+	for _, name := range run.Statuses {
 		state, err := run.ReadStatus(config.StateDir, name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

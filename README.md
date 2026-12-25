@@ -79,6 +79,8 @@ for again 30 days before its end. Using it means accepting the terms of the CA.
 
 - What is installed and still good is kept, so taking over an installation does not ask for everything again.
 - A certificate that works is never replaced by one that does not; a name that fails waits 6 hours.
+- Before the CA is asked, the record has to be at every server of `resolvers`, asked at each of its addresses; an
+  address that cannot be reached does not count while another one of that server answers.
 - The validation records are removed after each attempt.
 - `jails` asks `doveconf` about the new configuration and keeps the previous one if it is refused.
 
@@ -294,6 +296,9 @@ schedule:
 after the runs in progress, which are never cut off. Only one daemon runs per state directory. The runs by hand
 (`dym mailserver usage`) share the same locks and status. A complete run also touches
 `<state_dir>/<function>.last-success`, which a monitor can read: its date does not move with a failure.
+The certificates, which `sync` also looks after, have a status and a marker of their own
+(`certificates.last-success`): one name that cannot get its certificate does not make the users look out of date. A
+certificate that fails waits 6 hours, so give that marker a limit longer than that.
 
 ## What it guarantees
 
