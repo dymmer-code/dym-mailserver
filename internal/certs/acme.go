@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -158,32 +159,52 @@ func (a *ACME) propagated(ctx context.Context, fqdn, value string) error {
 	return errors.New("the validation record did not reach every name server")
 }
 
-// Resolvers gives a Visible that asks every one of the servers for the record.
+// Resolvers gives a Visible that asks every one of the servers for the record, at each of its addresses. An address
+// that cannot be reached (an IPv6 one with no route, say) does not count while another one of that server answers.
 func Resolvers(servers []string) func(context.Context, string, string) bool {
 	if len(servers) == 0 {
 		return nil
 	}
+	return visible(servers, net.DefaultResolver.LookupHost, lookupTXT)
+}
+
+func visible(servers []string, addresses func(context.Context, string) ([]string, error),
+	ask func(context.Context, string, string) ([]string, error)) func(context.Context, string, string) bool {
 	return func(ctx context.Context, fqdn, value string) bool {
 		for _, server := range servers {
-			resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, network, net.JoinHostPort(server, "53"))
-			}}
-			lookup, cancel := context.WithTimeout(ctx, 4*time.Second)
-			values, err := resolver.LookupTXT(lookup, strings.TrimSuffix(fqdn, ".")+".")
-			cancel()
+			found, err := addresses(ctx, server)
 			if err != nil {
 				return false
 			}
-			found := false
-			for _, v := range values {
-				found = found || v == value
+			answered := false
+			for _, address := range found {
+				values, err := ask(ctx, address, fqdn)
+				var dnsErr *net.DNSError
+				if err != nil && !(errors.As(err, &dnsErr) && dnsErr.IsNotFound) {
+					continue
+				}
+				// Whoever answers has to have it, also when what it says is that there is nothing.
+				if !slices.Contains(values, value) {
+					return false
+				}
+				answered = true
 			}
-			if !found {
+			if !answered {
 				return false
 			}
 		}
 		return true
 	}
+}
+
+// lookupTXT asks the server at one address.
+func lookupTXT(ctx context.Context, address, fqdn string) ([]string, error) {
+	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, network, net.JoinHostPort(address, "53"))
+	}}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	return resolver.LookupTXT(ctx, strings.TrimSuffix(fqdn, ".")+".")
 }
 
 // account loads the key of the account, or makes it and registers it.
